@@ -101,7 +101,7 @@ func TestEveryMutationKindSurvivesRestart(t *testing.T) {
 	server := pgtest.Start(t)
 	store, _ := openStore(t, server)
 	mustCreate(t, store, tenantA)
-	text := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.345678901234567}})
+	text := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", TextSize: 48, Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.345678901234567}})
 	image := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{X: 5000, Y: 3000, Width: 64, Height: 64}})
 
 	steps := []struct {
@@ -164,7 +164,7 @@ func TestTransformRaisesObjectToTop(t *testing.T) {
 	mustCreate(t, store, tenantA)
 	var ids []string
 	for i := range 3 {
-		ids = append(ids, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
+		ids = append(ids, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
 	}
 	moved := canvas.Transform{X: 1, Y: 2, Width: 30, Height: 40, Rotation: 90}
 	result := apply(t, store, tenantA, canvas.SetTransform{ObjectID: ids[0], Transform: moved})
@@ -184,7 +184,7 @@ func TestConcurrentDimensionsAndZOrderFollowCommitOrder(t *testing.T) {
 	mustCreate(t, store, tenantA)
 	var objects []string
 	for i := range 6 {
-		objects = append(objects, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
+		objects = append(objects, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
 	}
 	base := mustLoad(t, store, tenantA).Revision
 
@@ -265,8 +265,8 @@ func TestConcurrentDimensionsAndZOrderFollowCommitOrder(t *testing.T) {
 func TestDeleteLeavesNoRecoverableState(t *testing.T) {
 	store, pool := openStore(t, pgtest.Start(t))
 	mustCreate(t, store, tenantA)
-	kept := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", Transform: canvas.Transform{Width: 1, Height: 1}})
-	gone := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "gone", Transform: canvas.Transform{Width: 1, Height: 1}})
+	kept := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
+	gone := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "gone", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	apply(t, store, tenantA, canvas.DeleteObject{ObjectID: gone.ObjectID})
 	after := mustLoad(t, store, tenantA)
 
@@ -296,8 +296,8 @@ func TestTenantsNeverReadOrMutateEachOther(t *testing.T) {
 	tenantB := canvas.Key{TenantID: "tenant-b", CanvasID: tenantA.CanvasID}
 	mustCreate(t, store, tenantA)
 	mustCreate(t, store, tenantB)
-	objectA := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "a", Transform: canvas.Transform{Width: 1, Height: 1}})
-	objectB := apply(t, store, tenantB, canvas.CreateObject{Kind: canvas.KindText, Content: "b", Transform: canvas.Transform{Width: 1, Height: 1}})
+	objectA := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
+	objectB := apply(t, store, tenantB, canvas.CreateObject{Kind: canvas.KindText, Content: "b", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	apply(t, store, tenantA, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1000, Height: 1000}})
 	wantB := mustLoad(t, store, tenantB)
 
@@ -332,7 +332,7 @@ func TestInvalidMutationLeavesCanvasUnchanged(t *testing.T) {
 	for _, mutation := range []canvas.Mutation{
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 319, Height: 180}},
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2161}},
-		canvas.CreateObject{Kind: canvas.KindText, Content: "a\x00", Transform: canvas.Transform{Width: 1, Height: 1}},
+		canvas.CreateObject{Kind: canvas.KindText, Content: "a\x00", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}},
 	} {
 		if _, err := store.Apply(context.Background(), tenantA, nextOperation(t), mutation); !errors.Is(err, canvas.ErrInvalid) {
 			t.Fatalf("%+v: error = %v, want ErrInvalid", mutation, err)

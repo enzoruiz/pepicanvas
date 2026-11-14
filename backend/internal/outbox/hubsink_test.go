@@ -72,10 +72,10 @@ func TestHubSinkSubmitsTheCommittedEventUnderItsOwnKey(t *testing.T) {
 	}{
 		{
 			name:   "create_object",
-			record: record(canvasA, canvas.CreateObject{Kind: canvas.KindText, Content: "hi", Transform: transform}, canvas.Result{Revision: 1, ObjectID: objectA, Z: 1}, "corr-1"),
+			record: record(canvasA, canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: transform}, canvas.Result{Revision: 1, ObjectID: objectA, Z: 1}, "corr-1"),
 			want: realtime.Command{
 				OperationID: "outbox-1", ObjectID: objectA, Kind: realtime.KindSet, CorrelationID: "corr-1",
-				Payload: []byte(`{"kind":"create_object","mutation":{"kind":"text","content":"hi","transform":{"x":-9,"y":8,"w":7,"h":6,"rotation":12.5}},"revision":1,"object_id":"` + objectA + `","z":1}`),
+				Payload: []byte(`{"kind":"create_object","mutation":{"kind":"text","content":"hi","text_size":48,"transform":{"x":-9,"y":8,"w":7,"h":6,"rotation":12.5}},"revision":1,"object_id":"` + objectA + `","z":1}`),
 			},
 		},
 		{

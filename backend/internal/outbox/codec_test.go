@@ -15,6 +15,8 @@ func TestMutationCodecRoundTripsEveryKind(t *testing.T) {
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2160}},
 		canvas.CreateObject{Kind: canvas.KindVideo, Content: "clip ✓", Transform: transform},
 		canvas.SetContent{ObjectID: "obj-1", Content: "new text"},
+		canvas.CreateObject{Kind: canvas.KindText, Content: "two\nlines ", TextSize: 200, Transform: transform},
+		canvas.SetText{ObjectID: "obj-1", Content: "edited\n", Size: 12},
 		canvas.SetTransform{ObjectID: "obj-1", Transform: transform},
 		canvas.DeleteObject{ObjectID: "obj-1"},
 	}
@@ -36,8 +38,9 @@ func TestMutationCodecRoundTripsEveryKind(t *testing.T) {
 func TestMutationCodecNamesEachKind(t *testing.T) {
 	cases := map[string]canvas.Mutation{
 		"set_dimensions": canvas.SetDimensions{Dimensions: canvas.DefaultDimensions},
-		"create_object":  canvas.CreateObject{Kind: canvas.KindText, Content: "a", Transform: canvas.Transform{Width: 1, Height: 1}},
+		"create_object":  canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}},
 		"set_content":    canvas.SetContent{ObjectID: "o", Content: "a"},
+		"set_text":       canvas.SetText{ObjectID: "o", Content: "a", Size: 12},
 		"set_transform":  canvas.SetTransform{ObjectID: "o", Transform: canvas.Transform{Width: 1, Height: 1}},
 		"delete_object":  canvas.DeleteObject{ObjectID: "o"},
 	}

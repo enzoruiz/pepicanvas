@@ -648,7 +648,7 @@ func TestCanvasRequestsRequireAMembership(t *testing.T) {
 	for _, tenant := range []string{"tenant-a", "tenant-b", "tenant-c"} {
 		key := canvas.Key{TenantID: tenant, CanvasID: "main"}
 		e.canvases.byID[key] = canvas.Canvas{Key: key, Dimensions: canvas.DefaultDimensions, Revision: 3, Objects: []canvas.Object{
-			{ID: "obj-" + tenant, Kind: canvas.KindText, Content: "content of " + tenant, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1},
+			{ID: "obj-" + tenant, Kind: canvas.KindText, Content: "content of " + tenant, TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1},
 		}}
 	}
 

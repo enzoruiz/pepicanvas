@@ -45,7 +45,8 @@ func operation(id string) canvas.Operation { return canvas.Operation{ID: id} }
 func protectedMutations(object string) map[string]canvas.Mutation {
 	return map[string]canvas.Mutation{
 		"move/resize/rotate": canvas.SetTransform{ObjectID: object, Transform: canvas.Transform{X: 1, Y: 2, Width: 10, Height: 10, Rotation: 90}},
-		"edit text":          canvas.SetContent{ObjectID: object, Content: "hello"},
+		"edit content":       canvas.SetContent{ObjectID: object, Content: "hello"},
+		"edit text":          canvas.SetText{ObjectID: object, Content: "hello", Size: 48},
 		"delete":             canvas.DeleteObject{ObjectID: object},
 	}
 }
@@ -67,7 +68,7 @@ func TestProtectedObjectClassifiesMutations(t *testing.T) {
 		}
 	}
 	for name, mutation := range map[string]canvas.Mutation{
-		"create":     canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: canvas.Transform{Width: 1, Height: 1}},
+		"create":     canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}},
 		"dimensions": canvas.SetDimensions{Dimensions: canvas.DefaultDimensions},
 		"nil":        nil,
 	} {
@@ -154,7 +155,7 @@ func TestUnprotectedMutationsCommitWithoutALock(t *testing.T) {
 	store := &recordingStore{result: canvas.Result{Revision: 3, ObjectID: "object-9", Z: 4}}
 
 	mutations := []canvas.Mutation{
-		canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: canvas.Transform{Width: 1, Height: 1}},
+		canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}},
 		canvas.SetDimensions{Dimensions: canvas.DefaultDimensions},
 	}
 	for i, mutation := range mutations {

@@ -14,7 +14,7 @@ func foldBase() canvas.Canvas {
 		Dimensions: canvas.DefaultDimensions,
 		Revision:   3,
 		Objects: []canvas.Object{
-			{ID: "obj-1", Kind: canvas.KindText, Content: "one", Transform: transform, Z: 1},
+			{ID: "obj-1", Kind: canvas.KindText, Content: "one", TextSize: 48, Transform: transform, Z: 1},
 			{ID: "obj-2", Kind: canvas.KindVideo, Content: "asset-2", Transform: transform, Z: 2},
 		},
 	}
@@ -90,7 +90,7 @@ func TestFoldAppliesEachMutationKind(t *testing.T) {
 }
 
 func TestFoldRejectsInconsistentResults(t *testing.T) {
-	create := canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: transform}
+	create := canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: transform}
 	cases := map[string]struct {
 		mutation canvas.Mutation
 		result   canvas.Result

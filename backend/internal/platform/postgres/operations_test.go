@@ -15,7 +15,7 @@ import (
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/postgres/pgtest"
 )
 
-var createText = canvas.CreateObject{Kind: canvas.KindText, Content: "once", Transform: canvas.Transform{X: 3, Y: 4, Width: 50, Height: 20, Rotation: 7.5}}
+var createText = canvas.CreateObject{Kind: canvas.KindText, Content: "once", TextSize: 48, Transform: canvas.Transform{X: 3, Y: 4, Width: 50, Height: 20, Rotation: 7.5}}
 
 // clock is a settable time source for retention tests.
 type clock struct {
