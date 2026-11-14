@@ -5,6 +5,8 @@ package pgtest
 import (
 	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/enzoruiz/pepicanvas/backend/internal/platform/pgtools"
 )
 
 // Image is the PostgreSQL server pinned by digest. Its version matches
@@ -90,4 +94,39 @@ func (s *Server) Restart(t testing.TB) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// Client tool overrides; when both are set, ClientTools uses them as is.
+const (
+	DumpPathEnv    = "PEPICANVAS_PG_DUMP_PATH"
+	RestorePathEnv = "PEPICANVAS_PG_RESTORE_PATH"
+)
+
+// ClientTools returns pg_dump and pg_restore of the pinned server version.
+// Without overrides it writes wrapper scripts that run the client of Image
+// through docker on the host network. Without docker the test is skipped,
+// unless RequireEnv is set to 1.
+func ClientTools(t testing.TB) pgtools.Tools {
+	t.Helper()
+	dump, restore := os.Getenv(DumpPathEnv), os.Getenv(RestorePathEnv)
+	if dump != "" && restore != "" {
+		return pgtools.Tools{DumpPath: dump, RestorePath: restore}
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		if os.Getenv(RequireEnv) != "1" {
+			t.Skipf("docker unavailable for PostgreSQL client tools (set %s=1 to fail): %v", RequireEnv, err)
+		}
+		t.Fatalf("docker unavailable for PostgreSQL client tools: %v", err)
+	}
+	dir := t.TempDir()
+	wrapper := func(tool string) string {
+		path := filepath.Join(dir, tool)
+		script := "#!/bin/sh\nexec '" + docker + "' run --rm -i --network host -e PGPASSWORD --entrypoint " + tool + " '" + Image + "' \"$@\"\n"
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatalf("write %s wrapper: %v", tool, err)
+		}
+		return path
+	}
+	return pgtools.Tools{DumpPath: wrapper("pg_dump"), RestorePath: wrapper("pg_restore")}
 }
