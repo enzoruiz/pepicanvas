@@ -323,7 +323,10 @@ const (
 // seed stores two tenants whose usage, references and outbox agree. Tenant
 // t1 has two ready assets (300 bytes), one pending upload still inside its
 // reservation (50), one quarantined asset, one reference, and two unsettled
-// outbox events; tenant t2 has one ready asset and one reference.
+// outbox events; tenant t2 has one ready asset and one reference. Every
+// other table holds one row of the consumer that writes it (operation
+// records, sessions, operators, invitations, access cuts), so the set covers
+// every table.
 func seed(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	exec(t, pool, `
@@ -333,7 +336,7 @@ INSERT INTO accounts (account_id, email, password_hash, created_at) VALUES
 INSERT INTO tenants (tenant_id, subscription_status, owner_account_id, canvas_id) VALUES
   ('t1', 'active', '`+accountOne+`', 'c1'), ('t2', 'active', '`+accountTwo+`', 'c1');
 INSERT INTO memberships (tenant_id, account_id, role) VALUES ('t1', '`+accountOne+`', 'owner'), ('t2', '`+accountTwo+`', 'owner');
-INSERT INTO canvases (tenant_id, canvas_id, revision, next_z) VALUES ('t1', 'c1', 2, 3), ('t2', 'c1', 1, 2);
+INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 2, 3), ('t2', 'c1', 1280, 720, 1, 2);
 INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z) VALUES
   ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1),
   ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 200, 100, 12.5, 2),
@@ -352,6 +355,30 @@ INSERT INTO canvas_outbox (tenant_id, canvas_id, revision, operation_id, kind, m
   ('t1', 'c1', 2, 'op-t1-2', 'create_object', '{}', 'o2', 2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
   ('t1', 'c1', NULL, 'op-t1-3', 'media_usage', '{"version": 1}', '', 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
   ('t2', 'c1', 1, 'op-t2-1', 'create_object', '{}', 'o1', 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered');
+INSERT INTO canvas_operations (tenant_id, canvas_id, operation_id, fingerprint, revision, object_id, z, correlation_id, accepted_at) VALUES
+  ('t1', 'c1', 'op-t1-1', decode(repeat('01', 32), 'hex'), 1, 'o1', 1, 'corr-canvas', '2026-11-01T00:00:00Z');
+INSERT INTO account_registrations (operation_id, email_digest, account_id, correlation_id, accepted_at) VALUES
+  ('register-op-00001', decode(repeat('02', 32), 'hex'), '`+accountOne+`', 'corr-register', '2026-11-01T00:00:00Z');
+INSERT INTO sessions (token_hash, account_id, created_at, last_seen_at) VALUES
+  (decode(repeat('03', 32), 'hex'), '`+accountOne+`', '2026-11-01T00:00:00Z', '2026-11-01T01:00:00Z');
+INSERT INTO operators (account_id, granted_at) VALUES ('`+accountTwo+`', '2026-11-01T00:00:00Z');
+INSERT INTO subscription_activations (operation_id, fingerprint, operator_account_id, account_id, tenant_id, canvas_id, created, correlation_id, accepted_at) VALUES
+  ('activate-op-00001', decode(repeat('04', 32), 'hex'), '`+accountTwo+`', '`+accountOne+`', 't1', 'c1', true, 'corr-activate', '2026-11-01T00:00:00Z');
+INSERT INTO media_operations (tenant_id, canvas_id, operation_id, fingerprint, asset_id, storage_key, quota_bytes, used_bytes, reserved_bytes, correlation_id, accepted_at) VALUES
+  ('t1', 'c1', 'upload-a1', decode(repeat('05', 32), 'hex'), 'a1', 'media/t1/c1/a1', 1000000000, 100, 0, 'corr-upload', '2026-11-01T00:00:00Z');
+INSERT INTO subscription_deactivations (operation_id, fingerprint, operator_account_id, account_id, tenant_id, canvas_id, deactivated, version, correlation_id, accepted_at) VALUES
+  ('deactivate-op-0001', decode(repeat('06', 32), 'hex'), '`+accountTwo+`', '`+accountOne+`', 't1', 'c1', false, 1, 'corr-deactivate', '2026-11-01T00:00:00Z');
+INSERT INTO access_cuts (tenant_id, version, kind, account_id, correlation_id, created_at, applied_at) VALUES
+  ('t1', 1, 'deactivation', NULL, 'corr-cut', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z'),
+  ('t1', 2, 'revocation', '`+accountTwo+`', 'corr-revoke', '2026-11-01T00:00:00Z', NULL);
+INSERT INTO invitations (invitation_id, tenant_id, token_hash, created_by, created_at, expires_at) VALUES
+  ('dddddddddddddddddddddddddddddddd', 't1', decode(repeat('07', 32), 'hex'), '`+accountOne+`', '2026-11-01T00:00:00Z', '2026-11-08T00:00:00Z');
+INSERT INTO invitation_operations (operation_id, kind, owner_account_id, fingerprint, tenant_id, invitation_id, created_at, expires_at, correlation_id, accepted_at) VALUES
+  ('invite-op-0000001', 'create', '`+accountOne+`', decode(repeat('08', 32), 'hex'), 't1', 'dddddddddddddddddddddddddddddddd', '2026-11-01T00:00:00Z', '2026-11-08T00:00:00Z', 'corr-invite', '2026-11-01T00:00:00Z');
+INSERT INTO invitation_operations (operation_id, kind, owner_account_id, fingerprint, tenant_id, invitation_id, status, canvas_id, correlation_id, accepted_at) VALUES
+  ('accept-op-0000001', 'accept', '`+accountTwo+`', decode(repeat('0a', 32), 'hex'), 't1', 'dddddddddddddddddddddddddddddddd', 'accepted', 'c1', 'corr-accept', '2026-11-01T00:00:00Z');
+INSERT INTO membership_revocations (operation_id, fingerprint, owner_account_id, tenant_id, account_id, version, correlation_id, accepted_at) VALUES
+  ('revoke-op-0000001', decode(repeat('09', 32), 'hex'), '`+accountOne+`', 't1', '`+accountTwo+`', 1, 'corr-revoke', '2026-11-01T00:00:00Z');
 `)
 }
 
@@ -444,6 +471,14 @@ func queryStrings(t *testing.T, pool *pgxpool.Pool, query string) []string {
 		t.Fatal(err)
 	}
 	return values
+}
+
+// baseTables lists every base table of schema public in byte order, as the
+// backup fingerprints them.
+func baseTables(t *testing.T, pool *pgxpool.Pool) []string {
+	t.Helper()
+	return queryStrings(t, pool, `SELECT table_name::text FROM information_schema.tables
+WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name::text COLLATE "C"`)
 }
 
 func makeBucket(t *testing.T, server *s3test.Server, name string) {
@@ -648,6 +683,26 @@ func TestBackupAndRestoreEndToEnd(t *testing.T) {
 			t.Fatalf("snapshot instant %q: %v", match[2], err)
 		}
 		atBackup = domainRows(t, source)
+		repo, err := backup.OpenRepository(base["PEPICANVAS_BACKUP_DIR"], key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set, err := repo.Load(setID)
+		if err != nil {
+			t.Fatalf("Load %s: %v", setID, err)
+		}
+		// Every table of every consumer must carry rows, so the restore
+		// proves each of them (CTRL-RESTORE-01, retroactive proof).
+		var names, empty []string
+		for _, table := range set.Contents.Tables {
+			names = append(names, table.Name)
+			if table.Rows < 1 {
+				empty = append(empty, table.Name)
+			}
+		}
+		if want := baseTables(t, source); !slices.Equal(names, want) || len(empty) != 0 {
+			t.Fatalf("set tables = %v, empty %v; want every base table %v with rows", names, empty, want)
+		}
 		for path, data := range readTree(t, base["PEPICANVAS_BACKUP_DIR"]) {
 			if bytes.Contains(data, []byte(emailOne)) || bytes.Contains(data, []byte("media/t1/c1/a1")) || bytes.Contains(data, objects[0].data) {
 				t.Fatalf("backup file %s holds plaintext", path)
@@ -682,6 +737,16 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 			report.Assets != 3 || report.AssetBytes != 310 || report.PendingOutbox != 2 ||
 			report.Reconciliation.Purged != 1 || report.Reconciliation.OrphansDeleted != 0 || !report.Reconciliation.Complete {
 			t.Fatalf("report = %+v", report)
+		}
+		var tables []string
+		for _, table := range report.Tables {
+			tables = append(tables, table.Name)
+			if !table.Match || table.Rows < 1 {
+				t.Fatalf("restored table %+v; want rows and a matching fingerprint", table)
+			}
+		}
+		if want := baseTables(t, source); !slices.Equal(tables, want) {
+			t.Fatalf("report tables = %v; want every base table %v", tables, want)
 		}
 
 		target := openPool(t, e["PEPICANVAS_RESTORE_DATABASE_URL"])
