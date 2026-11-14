@@ -260,7 +260,17 @@ func TestPruneKeepsTheLatestValidSet(t *testing.T) {
 		ids = append(ids, writer.ID())
 	}
 
-	got := runCLI(e, "prune", "-retention-days", "14")
+	wrong := e.with("PEPICANVAS_BACKUP_KEY", base64.StdEncoding.EncodeToString(make([]byte, backup.KeySize)))
+	got := runCLI(wrong, "prune", "-retention-days", "14")
+	if got.code != 1 || got.stdout != "" ||
+		!strings.HasPrefix(got.stderr, "backup: prune failed after 0 sets: ") || !strings.Contains(got.stderr, "no committed set loads with this key") {
+		t.Fatalf("prune with another key = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	if sets, err := repo.List(); err != nil || len(sets) != 3 {
+		t.Fatalf("sets after prune with another key = %+v, %v; want all 3 kept", sets, err)
+	}
+
+	got = runCLI(e, "prune", "-retention-days", "14")
 	if got.code != 0 || got.stdout != "pruned 2 sets\n" || got.stderr != "" {
 		t.Fatalf("prune = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}

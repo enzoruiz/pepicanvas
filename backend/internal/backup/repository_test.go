@@ -327,3 +327,38 @@ func TestPruneKeepsTheLatestValidSet(t *testing.T) {
 		t.Fatalf("Prune(retention 0) error = %v, want ErrInvalidSet", err)
 	}
 }
+
+func TestPruneNeverRemovesSetsItCannotRead(t *testing.T) {
+	repo, root := openRepository(t)
+	first := commitSet(t, repo, t0)
+	second := commitSet(t, repo, t0.Add(24*time.Hour))
+	now := t0.Add(60 * 24 * time.Hour)
+
+	wrongKey, err := backup.OpenRepository(root, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := wrongKey.Prune(now, 14); !errors.Is(err, backup.ErrCorrupt) || removed != 0 {
+		t.Fatalf("Prune(wrong key) = %d, %v; want 0, ErrCorrupt", removed, err)
+	}
+
+	tampered := commitSet(t, repo, t0.Add(48*time.Hour))
+	if err := os.Truncate(filepath.Join(root, tampered, backup.SetManifestFile), 10); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := repo.Prune(now, 14)
+	if err != nil || removed != 1 {
+		t.Fatalf("Prune() = %d, %v; want 1, nil", removed, err)
+	}
+	sets, err := repo.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, set := range sets {
+		ids = append(ids, set.ID)
+	}
+	if !slices.Equal(ids, []string{second, tampered}) {
+		t.Fatalf("after Prune: %v, want [%s %s] (only %s removed)", ids, second, tampered, first)
+	}
+}

@@ -89,11 +89,13 @@ type Asset struct {
 	File       string `json:"file"`
 }
 
-// SetInfo is a listed set; Valid reports whether it was committed.
+// SetInfo is a listed set. Valid reports whether it loads; Committed whether
+// it has a set manifest, readable or not.
 type SetInfo struct {
 	ID        string
 	CreatedAt time.Time
 	Valid     bool
+	Committed bool
 }
 
 // Repository stores backup sets under one root directory (mode 0700). Each set
@@ -468,7 +470,8 @@ func (r *Repository) List() ([]SetInfo, error) {
 			continue
 		}
 		_, loadErr := r.Load(id)
-		sets = append(sets, SetInfo{ID: id, CreatedAt: created, Valid: loadErr == nil})
+		committed := !errors.Is(loadErr, ErrIncomplete) && !errors.Is(loadErr, ErrNotFound)
+		sets = append(sets, SetInfo{ID: id, CreatedAt: created, Valid: loadErr == nil, Committed: committed})
 	}
 	return sets, nil
 }
@@ -489,7 +492,9 @@ func (r *Repository) Latest() (Set, error) {
 
 // Prune removes valid sets older than retentionDays, always keeping the newest
 // valid set, and uncommitted sets older than IncompleteGrace. It never removes
-// anything else.
+// anything else: a committed set that does not load (another key, tampering)
+// is kept for inspection, and when committed sets exist but none loads, Prune
+// removes nothing and fails with ErrCorrupt, so a wrong key never prunes.
 func (r *Repository) Prune(now time.Time, retentionDays int) (int, error) {
 	if retentionDays <= 0 {
 		return 0, fmt.Errorf("%w: retention must be at least one day", ErrInvalidSet)
@@ -498,17 +503,21 @@ func (r *Repository) Prune(now time.Time, retentionDays int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	latest := ""
+	latest, committed := "", false
 	for _, set := range sets {
 		if set.Valid {
 			latest = set.ID
 		}
+		committed = committed || set.Committed
+	}
+	if committed && latest == "" {
+		return 0, fmt.Errorf("%w: no committed set loads with this key", ErrCorrupt)
 	}
 	removed := 0
 	for _, set := range sets {
 		age := now.Sub(set.CreatedAt)
 		expired := (set.Valid && set.ID != latest && age > time.Duration(retentionDays)*24*time.Hour) ||
-			(!set.Valid && age > IncompleteGrace)
+			(!set.Committed && age > IncompleteGrace)
 		if !expired {
 			continue
 		}
