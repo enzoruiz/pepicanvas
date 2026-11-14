@@ -122,6 +122,7 @@ func TestLostAnswerAfterCommitReplaysTheSameResultAfterRestart(t *testing.T) {
 		{"dimensions", canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}}},
 		{"create", canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 8, Height: 8}}},
 		{"content", canvas.SetContent{ObjectID: text.ObjectID, Content: "edited"}},
+		{"text", canvas.SetText{ObjectID: text.ObjectID, Content: "edited\ntext", Size: 120}},
 		{"transform", canvas.SetTransform{ObjectID: text.ObjectID, Transform: canvas.Transform{X: 1, Width: 9, Height: 9}}},
 		{"delete", canvas.DeleteObject{ObjectID: text.ObjectID}},
 	}
@@ -190,8 +191,9 @@ func TestReusedOperationIDWithADifferentMutationIsRejected(t *testing.T) {
 	want := mustLoad(t, store, tenantA)
 
 	for _, mutation := range []canvas.Mutation{
-		canvas.CreateObject{Kind: createText.Kind, Content: "twice", Transform: createText.Transform},
+		canvas.CreateObject{Kind: createText.Kind, Content: "twice", TextSize: createText.TextSize, Transform: createText.Transform},
 		canvas.SetContent{ObjectID: created.ObjectID, Content: "once"},
+		canvas.SetText{ObjectID: created.ObjectID, Content: "once", Size: createText.TextSize},
 		canvas.DeleteObject{ObjectID: created.ObjectID},
 	} {
 		if _, err := store.Apply(context.Background(), tenantA, operation, mutation); !errors.Is(err, canvas.ErrOperationConflict) {
@@ -334,5 +336,40 @@ func TestRetentionExpiresOperations(t *testing.T) {
 	}
 	if rows := operationRows(t, pool, tenantA); rows != 1 {
 		t.Fatalf("operations after expiry = %d, want only the new one", rows)
+	}
+}
+
+func TestSetTextRetryAppliesOnceAndAnotherPayloadConflicts(t *testing.T) {
+	store, pool := openStore(t, pgtest.Start(t))
+	mustCreate(t, store, tenantA)
+	text := apply(t, store, tenantA, createText)
+	operation := nextOperation(t)
+	edit := canvas.SetText{ObjectID: text.ObjectID, Content: "first\nsecond", Size: 64}
+
+	first := mustApply(t, store, tenantA, operation, edit)
+	want := mustLoad(t, store, tenantA)
+	if first != (canvas.Result{Revision: 2, ObjectID: text.ObjectID}) {
+		t.Fatalf("SetText result = %+v, want revision 2 for %s", first, text.ObjectID)
+	}
+	retry := canvas.Operation{ID: operation.ID, CorrelationID: "fedcba9876543210fedcba9876543210"}
+	if replay := mustApply(t, store, tenantA, retry, edit); replay != first {
+		t.Fatalf("SetText retry = %+v, want the committed %+v", replay, first)
+	}
+	for _, other := range []canvas.SetText{
+		{ObjectID: text.ObjectID, Content: "first\nsecond", Size: 65},
+		{ObjectID: text.ObjectID, Content: "first second", Size: 64},
+	} {
+		if _, err := store.Apply(context.Background(), tenantA, operation, other); !errors.Is(err, canvas.ErrOperationConflict) {
+			t.Fatalf("%+v under the used operation ID: error = %v, want ErrOperationConflict", other, err)
+		}
+	}
+	if got := mustLoad(t, store, tenantA); !reflect.DeepEqual(got, want) {
+		t.Fatalf("retry or conflict produced another effect:\n got %+v\nwant %+v", got, want)
+	}
+	if rows := operationRows(t, pool, tenantA); rows != 2 {
+		t.Fatalf("retained operations = %d, want 2", rows)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM canvas_outbox WHERE kind = 'set_text'"); n != 1 {
+		t.Fatalf("set_text outbox records = %d, want 1", n)
 	}
 }

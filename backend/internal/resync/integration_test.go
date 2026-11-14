@@ -426,8 +426,8 @@ func TestSnapshotNeverSeesAnUncommittedMutation(t *testing.T) {
 	if _, err := tx.Exec(ctx, "UPDATE canvases SET revision = revision + 1, width = 3840, next_z = next_z + 1 WHERE tenant_id = $1 AND canvas_id = $2", key.TenantID, key.CanvasID); err != nil {
 		t.Fatalf("update canvas: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
-		VALUES ($1, $2, 'uncommitted', 'text', 'invisible', 0, 0, 1, 1, 0, 999)`, key.TenantID, key.CanvasID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
+		VALUES ($1, $2, 'uncommitted', 'text', 'invisible', 48, 0, 0, 1, 1, 0, 999)`, key.TenantID, key.CanvasID); err != nil {
 		t.Fatalf("insert object: %v", err)
 	}
 

@@ -24,7 +24,7 @@ WHERE tenant_id = $1 AND canvas_id = $2
 FOR NO KEY UPDATE;
 
 -- name: ListObjects :many
-SELECT object_id, kind, content, x, y, width, height, rotation, z
+SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z
 FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2
 ORDER BY z;
@@ -48,8 +48,8 @@ WHERE tenant_id = $1 AND canvas_id = $2
 RETURNING revision, (next_z - 1)::bigint AS z;
 
 -- name: InsertObject :exec
-INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: ObjectExists :one
 SELECT EXISTS (
@@ -61,6 +61,12 @@ SELECT EXISTS (
 UPDATE canvas_objects
 SET content = $4
 WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
+
+-- name: UpdateObjectText :execrows
+-- Changes nothing, and reports no row, for an object that is not text.
+UPDATE canvas_objects
+SET content = $4, text_size = $5
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3 AND kind = 'text';
 
 -- name: UpdateObjectTransform :exec
 UPDATE canvas_objects

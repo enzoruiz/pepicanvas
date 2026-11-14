@@ -53,8 +53,9 @@ func commitEveryKind(t *testing.T, store canvas.Store, key canvas.Key) {
 		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-2", CorrelationID: "corr-2"}, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-3", CorrelationID: "corr-3"}, canvas.SetContent{ObjectID: created.ObjectID, Content: "twice"})
-	mustCommit(t, store, key, canvas.Operation{ID: "op-4", CorrelationID: "corr-4"}, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: 3, Width: 5, Height: 5}})
-	mustCommit(t, store, key, canvas.Operation{ID: "op-5", CorrelationID: "corr-5"}, canvas.DeleteObject{ObjectID: created.ObjectID})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-4", CorrelationID: "corr-4"}, canvas.SetText{ObjectID: created.ObjectID, Content: "edited\ntext", Size: 120})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-5", CorrelationID: "corr-5"}, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: 3, Width: 5, Height: 5}})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-6", CorrelationID: "corr-6"}, canvas.DeleteObject{ObjectID: created.ObjectID})
 }
 
 func mustStats(t *testing.T, events *postgres.OutboxStore, tenantID string) outbox.Stats {
@@ -136,8 +137,8 @@ func TestCrashBetweenCommitAndPublishIsDeliveredAfterRestart(t *testing.T) {
 	}
 	now.Advance(5 * time.Second)
 	stats := mustStats(t, events, key.TenantID)
-	if stats.Pending != 5 || !stats.OldestPending.Equal(t0) || stats.Age(now.Now()) != 5*time.Second {
-		t.Fatalf("Stats before restart = %+v age %v, want 5 pending since %v, age 5s", stats, stats.Age(now.Now()), t0)
+	if stats.Pending != 6 || !stats.OldestPending.Equal(t0) || stats.Age(now.Now()) != 5*time.Second {
+		t.Fatalf("Stats before restart = %+v age %v, want 6 pending since %v, age 5s", stats, stats.Age(now.Now()), t0)
 	}
 	pool.Close()
 
@@ -147,18 +148,29 @@ func TestCrashBetweenCommitAndPublishIsDeliveredAfterRestart(t *testing.T) {
 	publisher := start(t, outbox.Config{Store: events, Sink: outbox.NewHubSink(hub), Now: now.Now, PollInterval: 10 * time.Millisecond})
 	// The publisher settles a record before it counts it, so wait for both.
 	eventually(t, "every record to settle and be counted", func() bool {
-		return mustStats(t, events, key.TenantID).Pending == 0 && publisher.Counters().Delivered == 5
+		return mustStats(t, events, key.TenantID).Pending == 0 && publisher.Counters().Delivered == 6
 	})
 
 	delivered := hubEvents(t, hub, key)
-	assertDeliveredInOrder(t, delivered, 1, 5)
+	assertDeliveredInOrder(t, delivered, 1, 6)
 	for i, event := range delivered {
 		if want := fmt.Sprintf("corr-%d", i+1); event.CorrelationID != want {
 			t.Fatalf("event %d correlation = %q, want %q", i, event.CorrelationID, want)
 		}
 	}
-	if counters := publisher.Counters(); counters.Delivered != 5 || counters.Rejected != 0 {
-		t.Fatalf("Counters = %+v, want 5 delivered", counters)
+	// The text edit reaches the hub with its content, line break and size.
+	var edit struct {
+		Kind     string          `json:"kind"`
+		Mutation json.RawMessage `json:"mutation"`
+	}
+	if err := json.Unmarshal(delivered[3].Payload, &edit); err != nil {
+		t.Fatalf("text edit payload %s: %v", delivered[3].Payload, err)
+	}
+	if mutation, err := outbox.DecodeMutation(edit.Kind, edit.Mutation); err != nil || mutation != (canvas.SetText{ObjectID: delivered[3].ObjectID, Content: "edited\ntext", Size: 120}) {
+		t.Fatalf("text edit delivered as %s %s (%v), want set_text with its content and size", edit.Kind, edit.Mutation, err)
+	}
+	if counters := publisher.Counters(); counters.Delivered != 6 || counters.Rejected != 0 {
+		t.Fatalf("Counters = %+v, want 6 delivered", counters)
 	}
 	if stats := mustStats(t, events, key.TenantID); stats.Pending != 0 || stats.Age(now.Now()) != 0 {
 		t.Fatalf("Stats after delivery = %+v", stats)
