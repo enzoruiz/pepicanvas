@@ -57,7 +57,9 @@ func New(config Config, runner Runner) (*Adapter, error) {
 
 // Inspect consumes one untrusted byte stream. Context is checked between source
 // reads; a Reader that can block indefinitely must be made cancelable by its
-// owner. One deadline and one output budget cover staging and every command.
+// owner. One deadline and one output budget cover staging and every command;
+// a video whose declared metadata is within the limits moves to the video
+// deadline and CPU time, both counted from the start of the inspection.
 // A failure the content causes is a *media.Rejection naming the broken rule;
 // timeout, cancellation, containment, staging I/O, output overflow, cleanup
 // and execution failures are an *Error.
@@ -71,6 +73,8 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 	defer func() { endSpan(span, resultErr) }()
 	ctx, cancel := context.WithTimeout(parent, adapter.config.Limits.InspectionTimeout)
 	defer cancel()
+	videoCtx, cancelVideo := context.WithTimeout(parent, adapter.config.Limits.VideoInspectionTimeout)
+	defer cancelVideo()
 	rawExecution, beginResult := adapter.runner.Begin(ctx, adapter.config.Limits)
 	execution, err := beginExecution(rawExecution, beginResult)
 	if err != nil {
@@ -133,6 +137,13 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 	// The frame probe decodes the video stream only once its declared
 	// metadata is within the limits.
 	if inspection.Kind == media.KindVideo {
+		// An execution that cannot extend keeps the general budget.
+		if result, ok := execution.extend(videoCtx, adapter.config.Limits.MaxVideoCPUTime); ok {
+			if err := resultError(result); err != nil {
+				return media.Inspection{}, err
+			}
+			ctx = videoCtx
+		}
 		frames, _, runErr := adapter.run(ctx, execution, budget, frameCommand(adapter.config, dir, input))
 		if runErr != nil {
 			return media.Inspection{}, rejectContent(runErr, media.RejectionDecodeFailed)
@@ -334,7 +345,7 @@ func removeArgument(arguments []string, target string) []string {
 	return filtered
 }
 
-func beginExecution(raw Execution, result Result) (Execution, error) {
+func beginExecution(raw Execution, result Result) (*guardedExecution, error) {
 	if !result.valid() {
 		return nil, newError(ErrorExecutionFailed)
 	}

@@ -114,7 +114,7 @@ func TestRealToolsVideoInspectionBudget(t *testing.T) {
 	cpu := childCPU(t) - before
 	assertStagingRemoved(t, staging, nil)
 	limits := media.DefaultLimits()
-	t.Logf("sample: %d bytes; wall %s (InspectionTimeout %s); tools CPU %s (MaxCPUTime %s)", len(contents), wall.Round(time.Millisecond), limits.InspectionTimeout, cpu.Round(time.Millisecond), limits.MaxCPUTime)
+	t.Logf("sample: %d bytes; wall %s (VideoInspectionTimeout %s); tools CPU %s (MaxVideoCPUTime %s)", len(contents), wall.Round(time.Millisecond), limits.VideoInspectionTimeout, cpu.Round(time.Millisecond), limits.MaxVideoCPUTime)
 	if err != nil {
 		t.Logf("outcome: rejected or failed: %s", adapterErrorCode(err))
 		return

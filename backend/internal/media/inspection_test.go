@@ -38,6 +38,9 @@ func TestDefaultLimitsMatchApprovedMVPMatrix(t *testing.T) {
 	if limits.MaxTasks != 64 || limits.MaxMemoryBytes != 512*mebibyte || limits.MaxCPUTime != 30*time.Second {
 		t.Fatalf("process limits = %d tasks/%d bytes/%s, want 64 tasks/%d bytes/30s", limits.MaxTasks, limits.MaxMemoryBytes, limits.MaxCPUTime, 512*mebibyte)
 	}
+	if limits.VideoInspectionTimeout != 120*time.Second || limits.MaxVideoCPUTime != 120*time.Second {
+		t.Fatalf("video inspection budget = %s/%s CPU, want 2m/2m", limits.VideoInspectionTimeout, limits.MaxVideoCPUTime)
+	}
 	if err := limits.Validate(); err != nil {
 		t.Fatalf("DefaultLimits().Validate() error = %v, want nil", err)
 	}
@@ -69,6 +72,10 @@ func TestLimitsValidateRejectsNonPositiveConfiguration(t *testing.T) {
 		{name: "tasks", mutate: func(l *Limits) { l.MaxTasks = 0 }},
 		{name: "memory", mutate: func(l *Limits) { l.MaxMemoryBytes = -1 }},
 		{name: "CPU time", mutate: func(l *Limits) { l.MaxCPUTime = 0 }},
+		{name: "video inspection timeout", mutate: func(l *Limits) { l.VideoInspectionTimeout = 0 }},
+		{name: "video CPU time", mutate: func(l *Limits) { l.MaxVideoCPUTime = -time.Second }},
+		{name: "video inspection timeout below the general one", mutate: func(l *Limits) { l.VideoInspectionTimeout = l.InspectionTimeout - time.Nanosecond }},
+		{name: "video CPU time below the general one", mutate: func(l *Limits) { l.MaxVideoCPUTime = l.MaxCPUTime - time.Nanosecond }},
 	}
 
 	for _, tt := range tests {

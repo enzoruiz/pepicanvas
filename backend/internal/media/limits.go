@@ -27,6 +27,12 @@ type Limits struct {
 	MaxTasks               int // Linux cgroup processes and threads.
 	MaxMemoryBytes         int64
 	MaxCPUTime             time.Duration
+	// A video gets this wall and CPU time once its declared metadata is
+	// within the limits; until then, and for any other kind, the
+	// inspection keeps InspectionTimeout and MaxCPUTime. Both count from
+	// the start of the inspection and are never below the general ones.
+	VideoInspectionTimeout time.Duration
+	MaxVideoCPUTime        time.Duration
 }
 
 // DefaultLimits returns the provisional secure defaults for the MVP. These
@@ -52,10 +58,13 @@ func DefaultLimits() Limits {
 		MaxTasks:               64,
 		MaxMemoryBytes:         512 * mebibyte,
 		MaxCPUTime:             30 * time.Second,
+		VideoInspectionTimeout: 120 * time.Second,
+		MaxVideoCPUTime:        120 * time.Second,
 	}
 }
 
-// Validate rejects incomplete, zero, or negative limit configurations.
+// Validate rejects incomplete, zero, or negative limit configurations, and a
+// video budget below the general one.
 func (limits Limits) Validate() error {
 	if limits.MaxImageBytes <= 0 || limits.MaxGIFBytes <= 0 ||
 		limits.MaxAudioBytes <= 0 || limits.MaxVideoBytes <= 0 ||
@@ -64,7 +73,8 @@ func (limits Limits) Validate() error {
 		limits.MaxGIFDuration <= 0 || limits.MaxAudioDuration <= 0 || limits.MaxVideoDuration <= 0 ||
 		limits.MaxGIFFrames <= 0 || limits.MaxStreams <= 0 ||
 		limits.InspectionTimeout <= 0 || limits.MaxCapturedOutputBytes <= 0 ||
-		limits.MaxTasks <= 0 || limits.MaxMemoryBytes <= 0 || limits.MaxCPUTime <= 0 {
+		limits.MaxTasks <= 0 || limits.MaxMemoryBytes <= 0 || limits.MaxCPUTime <= 0 ||
+		limits.VideoInspectionTimeout < limits.InspectionTimeout || limits.MaxVideoCPUTime < limits.MaxCPUTime {
 		return newRejection(RejectionInvalidLimits)
 	}
 	return nil
