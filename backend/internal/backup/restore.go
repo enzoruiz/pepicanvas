@@ -38,11 +38,14 @@ const (
 	ProblemReadyLost       = "ready_asset_lost"
 	ProblemPendingOutbox   = "pending_outbox_failed"
 	ProblemEvidence        = "evidence_failed"
+	ProblemRPOExceeded     = "rpo_exceeded"
+	ProblemRTOExceeded     = "rto_exceeded"
 	accessOwnerOnly        = "owner-only"
 	encryptionAES256GCM    = "aes-256-gcm"
 )
 
-// RestoreConfig configures Restore. Every field is required.
+// RestoreConfig configures Restore. Every field is required, and
+// RetentionDays, MaxRPO and MaxRTO must be positive.
 type RestoreConfig struct {
 	Repository *Repository
 	SetID      string
@@ -54,6 +57,9 @@ type RestoreConfig struct {
 	Evidence      Evidence
 	Now           func() time.Time
 	RetentionDays int
+	// MaxRPO and MaxRTO are the declared recovery point and time objectives;
+	// an observed value above its bound makes the restore INCONCLUSIVE.
+	MaxRPO, MaxRTO time.Duration
 }
 
 // TableResult is one restored table: its row count in the set and whether its
@@ -88,6 +94,8 @@ type Report struct {
 	FinishedAt     time.Time      `json:"finishedAt"`
 	RPOSeconds     int64          `json:"rpoSeconds"`
 	RTOSeconds     int64          `json:"rtoSeconds"`
+	MaxRPOSeconds  int64          `json:"maxRpoSeconds"`
+	MaxRTOSeconds  int64          `json:"maxRtoSeconds"`
 	Tables         []TableResult  `json:"tables"`
 	Checks         []Check        `json:"checks"`
 	Assets         int            `json:"assets"`
@@ -102,27 +110,39 @@ type Report struct {
 // Restore restores a set into a clean, isolated target: assets first, then
 // PostgreSQL, then it proves the result with fingerprints, migrations,
 // integrity checks, asset ownership and a reconciliation pass. Evaluation
-// stops at the first failing stage. The result is PASS only without problems,
+// stops at the first failing stage; an observed RPO or RTO above its
+// declared bound adds a problem after the stages. The result is PASS only without problems,
 // otherwise INCONCLUSIVE, and the report is always completed as evidence. The
 // error is non-nil only for an invalid config or failed evidence.
 func Restore(ctx context.Context, config RestoreConfig) (Report, error) {
 	if config.Repository == nil || config.Target == nil || config.Objects == nil || config.Reconcile == nil ||
-		config.Evidence == nil || config.Now == nil || config.RetentionDays <= 0 {
+		config.Evidence == nil || config.Now == nil || config.RetentionDays <= 0 || config.MaxRPO <= 0 || config.MaxRTO <= 0 {
 		return Report{}, fmt.Errorf("%w: incomplete restore config", ErrInvalidSet)
 	}
 	report := Report{
 		Problems: []string{}, Tables: []TableResult{}, Checks: []Check{}, SetID: config.SetID,
 		StartedAt: config.Now().UTC(), Access: accessOwnerOnly, Encryption: encryptionAES256GCM,
 		RetentionDays: config.RetentionDays,
+		MaxRPOSeconds: int64(config.MaxRPO / time.Second), MaxRTOSeconds: int64(config.MaxRTO / time.Second),
 	}
 	run := restoreRun{config: config, report: &report}
 	run.stages(ctx)
 
+	// The declared bounds are checked after the stages, so their problems
+	// come last; RPO is known only once the set is loaded.
 	report.FinishedAt = config.Now().UTC()
 	if !report.SnapshotAt.IsZero() {
-		report.RPOSeconds = int64(report.StartedAt.Sub(report.SnapshotAt) / time.Second)
+		rpo := report.StartedAt.Sub(report.SnapshotAt)
+		report.RPOSeconds = int64(rpo / time.Second)
+		if rpo > config.MaxRPO {
+			report.Problems = append(report.Problems, ProblemRPOExceeded)
+		}
 	}
-	report.RTOSeconds = int64(report.FinishedAt.Sub(report.StartedAt) / time.Second)
+	rto := report.FinishedAt.Sub(report.StartedAt)
+	report.RTOSeconds = int64(rto / time.Second)
+	if rto > config.MaxRTO {
+		report.Problems = append(report.Problems, ProblemRTOExceeded)
+	}
 	report.Result = ResultPass
 	if len(report.Problems) > 0 {
 		report.Result = ResultInconclusive

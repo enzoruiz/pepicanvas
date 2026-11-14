@@ -401,6 +401,7 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 			return f.reconcile, nil
 		},
 		Now: clock(t, restoreStart, restoreFinish), RetentionDays: 30,
+		MaxRPO: 24 * time.Hour, MaxRTO: 4 * time.Hour,
 	}
 	return f
 }
@@ -496,7 +497,8 @@ func TestRestorePassesWhenEveryStageHolds(t *testing.T) {
 	if report.Reconciliation != wantReconcile {
 		t.Fatalf("reconciliation = %+v", report.Reconciliation)
 	}
-	if report.Access != "owner-only" || report.Encryption != "aes-256-gcm" || report.RetentionDays != 30 {
+	if report.Access != "owner-only" || report.Encryption != "aes-256-gcm" || report.RetentionDays != 30 ||
+		report.MaxRPOSeconds != 24*60*60 || report.MaxRTOSeconds != 4*60*60 {
 		t.Fatalf("declarations = %+v", report)
 	}
 
@@ -510,9 +512,9 @@ func TestRestorePassesWhenEveryStageHolds(t *testing.T) {
 	}
 	sort.Strings(keys)
 	wantKeys := []string{
-		"access", "assetBytes", "assets", "checks", "encryption", "finishedAt", "pendingOutbox", "problems",
-		"reconciliation", "result", "retentionDays", "rpoSeconds", "rtoSeconds", "setId", "snapshotAt",
-		"startedAt", "tables",
+		"access", "assetBytes", "assets", "checks", "encryption", "finishedAt", "maxRpoSeconds", "maxRtoSeconds",
+		"pendingOutbox", "problems", "reconciliation", "result", "retentionDays", "rpoSeconds", "rtoSeconds",
+		"setId", "snapshotAt", "startedAt", "tables",
 	}
 	if !slices.Equal(keys, wantKeys) {
 		t.Fatalf("report fields = %v", keys)
@@ -607,6 +609,67 @@ func TestRestoreFailureIsInconclusiveAndStopsAtTheStage(t *testing.T) {
 			}
 			if slices.Contains(f.calls, "pending-outbox") {
 				t.Fatal("a failed restore reached the last stage")
+			}
+		})
+	}
+}
+
+// The fixture restore observes RPO 90 min and RTO 45 s.
+func TestRestoreEnforcesTheDeclaredRPOAndRTO(t *testing.T) {
+	const rpo, rto = 90 * time.Minute, 45 * time.Second
+	cases := []struct {
+		name           string
+		maxRPO, maxRTO time.Duration
+		breakIt        func(*restoreFixture)
+		problems       []string
+	}{
+		{"exactly at both bounds", rpo, rto, nil, []string{}},
+		{"rpo above its bound", rpo - time.Nanosecond, rto, nil, []string{"rpo_exceeded"}},
+		{"rto above its bound", rpo, rto - time.Nanosecond, nil, []string{"rto_exceeded"}},
+		{"both above their bounds", time.Minute, time.Second, nil, []string{"rpo_exceeded", "rto_exceeded"}},
+		{"after a failed stage", time.Minute, time.Second,
+			func(f *restoreFixture) { f.target.migrateErr = errBoom },
+			[]string{"migrate_failed", "rpo_exceeded", "rto_exceeded"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRestoreFixture(t)
+			f.config.MaxRPO, f.config.MaxRTO = tc.maxRPO, tc.maxRTO
+			if tc.breakIt != nil {
+				tc.breakIt(f)
+			}
+			report := f.run(t)
+			want := "PASS"
+			if len(tc.problems) > 0 {
+				want = "INCONCLUSIVE"
+			}
+			if report.Result != want || f.evidence.result != want || !slices.Equal(report.Problems, tc.problems) {
+				t.Fatalf("Restore() = %s %v, evidence %s; want %s %v", report.Result, report.Problems, f.evidence.result, want, tc.problems)
+			}
+			if report.RPOSeconds != 90*60 || report.RTOSeconds != 45 ||
+				report.MaxRPOSeconds != int64(tc.maxRPO/time.Second) || report.MaxRTOSeconds != int64(tc.maxRTO/time.Second) {
+				t.Fatalf("report RPO/RTO = %d/%d, bounds %d/%d", report.RPOSeconds, report.RTOSeconds, report.MaxRPOSeconds, report.MaxRTOSeconds)
+			}
+		})
+	}
+}
+
+func TestRestoreRequiresPositiveBounds(t *testing.T) {
+	cases := map[string]func(*backup.RestoreConfig){
+		"rpo zero":     func(c *backup.RestoreConfig) { c.MaxRPO = 0 },
+		"rpo negative": func(c *backup.RestoreConfig) { c.MaxRPO = -time.Second },
+		"rto zero":     func(c *backup.RestoreConfig) { c.MaxRTO = 0 },
+		"rto negative": func(c *backup.RestoreConfig) { c.MaxRTO = -time.Second },
+	}
+	for name, breakIt := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newRestoreFixture(t)
+			breakIt(&f.config)
+			if _, err := backup.Restore(context.Background(), f.config); !errors.Is(err, backup.ErrInvalidSet) {
+				t.Fatalf("Restore() error = %v, want ErrInvalidSet", err)
+			}
+			if len(f.calls) != 0 || len(f.evidence.artifacts) != 0 || f.evidence.result != "" {
+				t.Fatalf("an invalid config ran: calls %v, evidence %+v", f.calls, f.evidence)
 			}
 		})
 	}

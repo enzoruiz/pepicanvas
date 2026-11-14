@@ -26,6 +26,7 @@ import (
 	"github.com/enzoruiz/pepicanvas/backend/internal/evidence"
 	"github.com/enzoruiz/pepicanvas/backend/internal/latency"
 	"github.com/enzoruiz/pepicanvas/backend/internal/media"
+	"github.com/enzoruiz/pepicanvas/backend/internal/platform/correlation"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/postgres"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/postgres/pgtest"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/s3"
@@ -185,6 +186,18 @@ func TestUsageAndConfigurationErrors(t *testing.T) {
 			"backup: -retention-days must be between 1 and 365\n"},
 		{"prune retention not positive", base, []string{"prune", "-retention-days", "0"},
 			"backup: -retention-days must be between 1 and 365\n"},
+		{"max rpo not a duration", base, append([]string{"restore", "-max-rpo", "daily"}, pinArgs...),
+			"backup: -max-rpo must be a positive duration\n"},
+		{"max rpo zero", base, append([]string{"restore", "-max-rpo", "0s"}, pinArgs...),
+			"backup: -max-rpo must be a positive duration\n"},
+		{"max rpo negative", base, append([]string{"restore", "-max-rpo", "-1h"}, pinArgs...),
+			"backup: -max-rpo must be a positive duration\n"},
+		{"max rto not a duration", base, append([]string{"restore", "-max-rto", "4"}, pinArgs...),
+			"backup: -max-rto must be a positive duration\n"},
+		{"max rto zero", base, append([]string{"restore", "-max-rto", "0"}, pinArgs...),
+			"backup: -max-rto must be a positive duration\n"},
+		{"max rto negative", base, append([]string{"restore", "-max-rto", "-4h"}, pinArgs...),
+			"backup: -max-rto must be a positive duration\n"},
 		{"restore database is the source", base.with("PEPICANVAS_RESTORE_DATABASE_URL", base["PEPICANVAS_DATABASE_URL"]),
 			append([]string{"restore"}, pinArgs...),
 			"backup: PEPICANVAS_RESTORE_DATABASE_URL must not name the source database of PEPICANVAS_DATABASE_URL\n"},
@@ -214,7 +227,8 @@ func TestUsageAndConfigurationErrors(t *testing.T) {
 }
 
 func TestPruneKeepsTheLatestValidSet(t *testing.T) {
-	e := configEnv(t)
+	// Without PEPICANVAS_EVIDENCE_DIR, prune touches backup sets only.
+	e := configEnv(t).with("PEPICANVAS_EVIDENCE_DIR", "")
 	key, err := backup.ParseKey(e["PEPICANVAS_BACKUP_KEY"])
 	if err != nil {
 		t.Fatal(err)
@@ -255,6 +269,75 @@ func TestPruneKeepsTheLatestValidSet(t *testing.T) {
 		t.Fatalf("sets after prune = %+v, %v; want only %s", sets, err, ids[2])
 	}
 	if got := runCLI(e, "prune"); got.code != 0 || got.stdout != "pruned 0 sets\n" || got.stderr != "" {
+		t.Fatalf("second prune = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	assertNoSecrets(t, e, got.stdout, got.stderr)
+}
+
+// beginRun starts an evidence run of the restore scenario.
+func beginRun(t *testing.T, root string, startedAt time.Time, retentionDays int) *evidence.Writer {
+	t.Helper()
+	id, err := correlation.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := evidence.Begin(root, evidence.Run{
+		Scenario: restoreScenario, StartedAt: startedAt, CorrelationID: id,
+		Versions: pins(t), Role: operatorRole, RetentionDays: retentionDays,
+	})
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	return run
+}
+
+// completeRun completes a run with one artifact, as Complete requires.
+func completeRun(t *testing.T, run *evidence.Writer, completedAt time.Time) {
+	t.Helper()
+	if err := run.Add(backup.ReportFile, backup.ReportKind, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Complete(evidence.ResultPass, completedAt); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+}
+
+func setMtime(t *testing.T, path string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrunePurgesExpiredEvidenceRuns(t *testing.T) {
+	e := configEnv(t)
+	root := e["PEPICANVAS_EVIDENCE_DIR"]
+	now := time.Now()
+
+	expired := beginRun(t, root, now.Add(-72*time.Hour), 1)
+	completeRun(t, expired, now.Add(-71*time.Hour))
+	kept := beginRun(t, root, now.Add(-72*time.Hour), 90)
+	completeRun(t, kept, now.Add(-71*time.Hour))
+	stale := beginRun(t, root, now.Add(-25*time.Hour), 90)
+	setMtime(t, filepath.Join(stale.Dir(), evidence.MarkerName), now.Add(-25*time.Hour))
+	fresh := beginRun(t, root, now.Add(-23*time.Hour), 90)
+	setMtime(t, filepath.Join(fresh.Dir(), evidence.MarkerName), now.Add(-23*time.Hour))
+
+	got := runCLI(e, "prune")
+	if got.code != 0 || got.stdout != "pruned 0 sets\npurged 2 evidence runs\n" || got.stderr != "" {
+		t.Fatalf("prune = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	for _, gone := range []string{expired.Dir(), stale.Dir()} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s survived prune: %v", gone, err)
+		}
+	}
+	for _, survivor := range []string{kept.Dir(), fresh.Dir()} {
+		if _, err := os.Lstat(survivor); err != nil {
+			t.Fatalf("prune removed %s: %v", survivor, err)
+		}
+	}
+	if got := runCLI(e, "prune"); got.code != 0 || got.stdout != "pruned 0 sets\npurged 0 evidence runs\n" || got.stderr != "" {
 		t.Fatalf("second prune = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
 	assertNoSecrets(t, e, got.stdout, got.stderr)
@@ -735,7 +818,8 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		if report.Result != backup.ResultPass || report.SetID != setID || !report.SnapshotAt.Equal(snapshotAt) ||
 			report.RPOSeconds != out.rpo || report.RTOSeconds != out.rto || report.RPOSeconds < 0 ||
 			report.Assets != 3 || report.AssetBytes != 310 || report.PendingOutbox != 2 ||
-			report.Reconciliation.Purged != 1 || report.Reconciliation.OrphansDeleted != 0 || !report.Reconciliation.Complete {
+			report.Reconciliation.Purged != 1 || report.Reconciliation.OrphansDeleted != 0 || !report.Reconciliation.Complete ||
+			report.MaxRPOSeconds != 24*60*60 || report.MaxRTOSeconds != 4*60*60 {
 			t.Fatalf("report = %+v", report)
 		}
 		var tables []string
@@ -793,6 +877,24 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 			if err != nil || !stat.Owned || stat.Owner != object.owner {
 				t.Fatalf("restored %s owner = %+v, %v; want %+v", object.key, stat.Owner, err, object.owner)
 			}
+		}
+	})
+
+	t.Run("a restore beyond the declared RPO is inconclusive", func(t *testing.T) {
+		e := restoreEnv("late", "late")
+		makeBucket(t, targetS3, "late")
+		got := runCLI(e, append([]string{"restore", "-set", setID, "-max-rpo", "1ns"}, pinArgs...)...)
+		outputs = append(outputs, got.stdout, got.stderr)
+		out := parseRestore(t, got.stdout)
+		if got.code != 1 || got.stderr != "" || out.result != "INCONCLUSIVE" || !slices.Equal(out.problems, []string{"rpo_exceeded"}) {
+			t.Fatalf("restore = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+		}
+		if check := evidence.Check(out.runDir, pins(t), time.Now()); check.Classification != evidence.Inconclusive {
+			t.Fatalf("evidence = %+v; want INCONCLUSIVE", check)
+		}
+		report := readReport(t, out.runDir)
+		if report.Result != backup.ResultInconclusive || report.MaxRPOSeconds != 0 || report.MaxRTOSeconds != 4*60*60 {
+			t.Fatalf("report = %+v", report)
 		}
 	})
 
@@ -903,7 +1005,7 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 	t.Run("prune keeps the only valid set", func(t *testing.T) {
 		got := runCLI(base, "prune")
 		outputs = append(outputs, got.stdout, got.stderr)
-		if got.code != 0 || got.stdout != "pruned 0 sets\n" || got.stderr != "" {
+		if got.code != 0 || got.stdout != "pruned 0 sets\npurged 0 evidence runs\n" || got.stderr != "" {
 			t.Fatalf("prune = %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 		}
 	})

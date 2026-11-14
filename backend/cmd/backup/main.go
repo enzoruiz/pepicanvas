@@ -1,9 +1,10 @@
 // Command backup creates joint encrypted backups of PostgreSQL and the ready
 // media assets, restores them into a clean, isolated environment that it
-// proves with integrity checks and a reconciliation pass, and prunes old sets.
+// proves with integrity checks and a reconciliation pass, and prunes old sets
+// and expired evidence runs.
 //
 //	backup create  -manifest <release manifest json> -gomod <go.mod> -lock <package-lock.json>
-//	backup restore -manifest <release manifest json> -gomod <go.mod> -lock <package-lock.json> [-set <id>|latest] [-retention-days 90]
+//	backup restore -manifest <release manifest json> -gomod <go.mod> -lock <package-lock.json> [-set <id>|latest] [-retention-days 90] [-max-rpo 24h] [-max-rto 4h]
 //	backup prune   [-retention-days 14]
 //
 // Every subcommand reads:
@@ -28,13 +29,17 @@
 // _SECURE (default true), and PEPICANVAS_EVIDENCE_DIR, where it records the
 // exercise as a TE-015 run. It refuses a target database or bucket that is
 // the source one of PEPICANVAS_DATABASE_URL or PEPICANVAS_S3_ENDPOINT and
-// PEPICANVAS_S3_BUCKET. It never serves HTTP. It prints:
+// PEPICANVAS_S3_BUCKET. It never serves HTTP. -max-rpo and -max-rto are the
+// declared RPO and RTO as positive Go durations; an observed value above its
+// bound adds the problem rpo_exceeded or rto_exceeded. It prints:
 //
 //	restore <setId>: <PASS|INCONCLUSIVE> rpo=<seconds>s rto=<seconds>s evidence <run dir>
 //	problem <code>                      (one line per problem)
 //
 // prune removes sets older than the retention, always keeping the newest
-// valid set, and prints "pruned <n> sets".
+// valid set, and prints "pruned <n> sets". When PEPICANVAS_EVIDENCE_DIR is
+// set it also removes the evidence runs whose retention expired and the
+// INCOMPLETE runs older than 24 hours, and prints "purged <n> evidence runs".
 //
 // Exit status is 0 on success, 1 when the work failed or a restore is not
 // PASS, and 2 on a usage or configuration error, before anything runs.
@@ -65,7 +70,7 @@ import (
 )
 
 const usage = `usage: backup create -manifest <release-manifest.json> -gomod <go.mod> -lock <package-lock.json>
-       backup restore -manifest <release-manifest.json> -gomod <go.mod> -lock <package-lock.json> [-set <id>|latest] [-retention-days <days>]
+       backup restore -manifest <release-manifest.json> -gomod <go.mod> -lock <package-lock.json> [-set <id>|latest] [-retention-days <days>] [-max-rpo <duration>] [-max-rto <duration>]
        backup prune [-retention-days <days>]`
 
 const (
@@ -174,6 +179,12 @@ func newFlags(name string) *flag.FlagSet {
 }
 
 func validRetention(days int) bool { return days >= 1 && days <= evidence.MaxRetentionDays }
+
+// positiveDuration parses a Go duration that must be above zero.
+func positiveDuration(value string) (time.Duration, bool) {
+	duration, err := time.ParseDuration(value)
+	return duration, err == nil && duration > 0
+}
 
 // repositoryKey reads the common repository variables.
 func (c *command) repositoryKey() (string, backup.Key, int) {
@@ -302,11 +313,21 @@ func (c *command) restore(ctx context.Context, args []string) int {
 	pins := addPinFlags(flags)
 	setID := flags.String("set", latestSet, "set ID, or latest")
 	retentionDays := flags.Int("retention-days", 90, "evidence retention in days")
+	maxRPOFlag := flags.String("max-rpo", "24h", "declared recovery point objective")
+	maxRTOFlag := flags.String("max-rto", "4h", "declared recovery time objective")
 	if err := flags.Parse(args); err != nil || !pins.set() || flags.NArg() != 0 || *setID == "" {
 		return c.usage()
 	}
 	if !validRetention(*retentionDays) {
 		return c.fail(exitUsage, "-retention-days must be between 1 and %d", evidence.MaxRetentionDays)
+	}
+	maxRPO, ok := positiveDuration(*maxRPOFlag)
+	if !ok {
+		return c.fail(exitUsage, "-max-rpo must be a positive duration")
+	}
+	maxRTO, ok := positiveDuration(*maxRTOFlag)
+	if !ok {
+		return c.fail(exitUsage, "-max-rto must be a positive duration")
 	}
 	dir, key, code := c.repositoryKey()
 	if code != 0 {
@@ -380,7 +401,7 @@ func (c *command) restore(ctx context.Context, args []string) int {
 		Reconcile: func(ctx context.Context) (media.Report, error) {
 			return reconciler.Run(ctx, correlationID.String())
 		},
-		Evidence: run, Now: time.Now, RetentionDays: *retentionDays,
+		Evidence: run, Now: time.Now, RetentionDays: *retentionDays, MaxRPO: maxRPO, MaxRTO: maxRTO,
 	})
 	fmt.Fprintf(c.stdout, "restore %s: %s rpo=%ds rto=%ds evidence %s\n",
 		*setID, report.Result, report.RPOSeconds, report.RTOSeconds, run.Dir())
@@ -418,6 +439,15 @@ func (c *command) prune(args []string) int {
 		return c.fail(exitFailed, "prune failed after %d sets: %v", removed, err)
 	}
 	fmt.Fprintf(c.stdout, "pruned %d sets\n", removed)
+	evidenceDir := c.getenv("PEPICANVAS_EVIDENCE_DIR")
+	if evidenceDir == "" {
+		return 0
+	}
+	purged, err := evidence.Purge(evidenceDir, time.Now())
+	if err != nil {
+		return c.fail(exitFailed, "evidence purge failed after %d runs: %v", purged, err)
+	}
+	fmt.Fprintf(c.stdout, "purged %d evidence runs\n", purged)
 	return 0
 }
 

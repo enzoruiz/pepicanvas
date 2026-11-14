@@ -13,17 +13,17 @@ Este documento es el procedimiento versionado de CTRL-RESTORE-01 para el piloto 
 
 | Aspecto | Declaración |
 |---|---|
-| RPO declarado | 24 h: se crea una copia por día. |
-| RTO declarado | 4 h desde que se decide recuperar hasta que la restauración termina con `PASS`. |
+| RPO declarado | 24 h: se crea una copia por día. `restore` lo exige con `-max-rpo` (por defecto `24h`). |
+| RTO declarado | 4 h desde que se decide recuperar hasta que la restauración termina con `PASS`. `restore` exige con `-max-rto` (por defecto `4h`) que su propia duración no lo supere. |
 | RPO observado | `rpoSeconds` del reporte: inicio de la restauración menos el instante del snapshot. |
 | RTO observado | `rtoSeconds` del reporte: fin menos inicio de la restauración. |
 | Cifrado | AES-256-GCM con la biblioteca estándar, por registros de 64 KiB. Cada archivo de la copia, incluido su manifiesto, se cifra y autentica junto con el ID de la copia y su nombre, así que un archivo reordenado, truncado, extendido o copiado de otra copia no se descifra. |
 | Acceso | Solo el rol operador. El repositorio de copias es un directorio `0700` con archivos `0600`, y se rechaza si concede permisos de grupo u otros. La evidencia es `owner-only`. |
 | Retención de copias | 14 días (`backup prune`), conservando siempre la copia válida más reciente. |
 | Retención de copias incompletas | 24 h. |
-| Retención de evidencia | 90 días por defecto (`-retention-days` de `restore`, entre 1 y 365). |
+| Retención de evidencia | 90 días por defecto (`-retention-days` de `restore`, entre 1 y 365); `backup prune` borra las ejecuciones vencidas. |
 
-Los valores observados se miden en cada ejercicio y quedan en la evidencia. El comando no los compara con los declarados: el operador revisa en cada ejercicio que `rpoSeconds` no supere 86 400 y que `rtoSeconds` no supere 14 400.
+Los valores observados se miden en cada ejercicio y quedan en la evidencia junto con los declarados (`maxRpoSeconds`, `maxRtoSeconds`). `restore` los compara después de las etapas: un RPO observado mayor que `-max-rpo` agrega el problema `rpo_exceeded`, un RTO observado mayor que `-max-rto` agrega `rto_exceeded`, y cualquiera de los dos deja el resultado `INCONCLUSIVE`. Un valor igual al declarado lo cumple. El RPO solo se compara si la copia pudo cargarse.
 
 ## Roles y custodia de la clave
 
@@ -47,13 +47,15 @@ Todas las variables son de entorno. `PEPICANVAS_BACKUP_KEY`, las contraseñas de
 | `PEPICANVAS_RESTORE_DATABASE_URL` | `restore` | Base destino, vacía y aislada, URL `postgres://` o `postgresql://`. |
 | `PEPICANVAS_RESTORE_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | `restore` | Bucket destino, vacío y aislado. |
 | `PEPICANVAS_RESTORE_S3_SECURE` | `restore` | `true` (por defecto) o `false`. |
-| `PEPICANVAS_EVIDENCE_DIR` | `restore` | Raíz de evidencia de TE-015 donde se registra el ejercicio. |
+| `PEPICANVAS_EVIDENCE_DIR` | `restore` (obligatoria), `prune` (opcional) | Raíz de evidencia de TE-015 donde se registra el ejercicio; con `prune`, raíz de la que se borra la evidencia vencida. |
 
 | Flag | Subcomandos | Uso |
 |---|---|---|
 | `-manifest`, `-gomod`, `-lock` | `create`, `restore` (obligatorios) | Manifiesto de release, `go.mod` y `package-lock.json` de los que se leen los pines (CTRL-VERS-01). |
 | `-set <id>\|latest` | `restore` | Copia a restaurar; por defecto `latest`, la copia válida más reciente. |
 | `-retention-days <días>` | `restore` (por defecto 90), `prune` (por defecto 14) | Retención de la evidencia o de las copias, entre 1 y 365. |
+| `-max-rpo <duración>` | `restore` (por defecto `24h`) | RPO declarado, duración de Go mayor que cero (por ejemplo `24h` o `90m`). |
+| `-max-rto <duración>` | `restore` (por defecto `4h`) | RTO declarado, duración de Go mayor que cero. |
 
 `create` y `restore` exigen que `pg_dump --version` y `pg_restore --version` informen exactamente la versión de PostgreSQL fijada en el manifiesto de release (hoy `17.4`) antes de hacer cualquier trabajo, y `create` exige además que el servidor de origen sea de esa versión. Las herramientas se ejecutan sin shell, con la contraseña solo en `PGPASSWORD` y sin ninguna otra variable `PG*` o `PEPICANVAS_*`.
 
@@ -88,7 +90,7 @@ La copia diaria la programa el operador (por ejemplo, con el planificador del ho
      -manifest ../releases/client-support-release.json \
      -gomod go.mod \
      -lock ../frontend/package-lock.json \
-     -set latest -retention-days 90
+     -set latest -retention-days 90 -max-rpo 24h -max-rto 4h
    ```
 
 3. Verificar la evidencia de forma independiente:
@@ -108,12 +110,12 @@ El ejercicio se registra como una ejecución de TE-015 con escenario `backup-res
 Salida y códigos:
 
 - `restore <setId>: <PASS|INCONCLUSIVE> rpo=<segundos>s rto=<segundos>s evidence <directorio>`, seguida de una línea `problem <código>` por problema.
-- Código 0 solo con `PASS`; código 1 con `INCONCLUSIVE` o si falla la evidencia; código 2 ante un error de uso o configuración, sin crear evidencia.
+- Código 0 solo con `PASS`; código 1 con `INCONCLUSIVE` o si falla la evidencia; código 2 ante un error de uso o configuración, sin crear evidencia. Un `-max-rpo` o `-max-rto` que no es una duración o no es mayor que cero sale con código 2 y una línea `backup: -max-rpo must be a positive duration` (o `-max-rto`).
 - Si falla algo antes de abrir la ejecución (repositorio, ninguna copia válida para `latest`, conexión a la base o al bucket destino, reconciliador), sale con código 1 y una línea `backup: ...` en stderr, sin escribir en el destino ni crear evidencia.
 
 ## Orden de recuperación
 
-`restore` ejecuta estas etapas en orden y se detiene en la primera que falla. El resultado es `PASS` solo sin problemas; cualquier problema lo deja `INCONCLUSIVE`.
+`restore` ejecuta estas etapas en orden y se detiene en la primera que falla; después, aunque una etapa haya fallado, compara RPO y RTO con los declarados, así que esos problemas van al final. El resultado es `PASS` solo sin problemas; cualquier problema lo deja `INCONCLUSIVE`.
 
 | Etapa | Qué hace | Problema |
 |---|---|---|
@@ -127,6 +129,7 @@ Salida y códigos:
 | 8. Assets `ready` | Las filas `ready` restauradas son exactamente las de la copia y cada objeto tiene el dueño de su fila. | `ready_asset_mismatch` |
 | 9. Reconciliación | Una pasada del reconciliador de TE-013 debe completarse sin fallas, sin assets `ready` faltantes y sin borrar huérfanos; después, cada objeto `ready` debe seguir guardado. | `reconcile_not_converged`, `ready_asset_lost` |
 | 10. Outbox pendiente | Cuenta los eventos de outbox sin resolver, que siguen reintentables. | `pending_outbox_failed` |
+| RPO y RTO declarados | El RPO observado no supera `-max-rpo` y el RTO observado no supera `-max-rto`. | `rpo_exceeded`, `rto_exceeded` |
 | Evidencia | Escribe el reporte y completa la ejecución. | `evidence_failed` |
 
 Consultas de integridad, cada una cuenta violaciones:
@@ -143,7 +146,7 @@ Una recuperación productiva sigue este orden: (1) no iniciar ni reanudar el pil
 
 La ejecución vive en `<PEPICANVAS_EVIDENCE_DIR>/<runId>/` y contiene `restore-report.json` (tipo `restore-report`) y el `manifest.json` de TE-015 con release, escenario, inicio y fin, resultado, correlación, versiones fijadas, SHA-256 y tamaño de cada artefacto, acceso `owner-only` y retención.
 
-El reporte guarda resultado, problemas, ID de la copia, instantes del snapshot, inicio y fin, `rpoSeconds`, `rtoSeconds`, cada tabla con su cantidad de filas y si su huella coincidió, cada consulta de integridad con sus violaciones, cantidad y bytes de assets, eventos de outbox pendientes, contadores de la reconciliación, acceso, cifrado (`aes-256-gcm`) y retención. No guarda claves de almacenamiento ni identificadores de cuentas, tenants, canvas o assets: las referencias a los artefactos quedan redactadas.
+El reporte guarda resultado, problemas, ID de la copia, instantes del snapshot, inicio y fin, `rpoSeconds`, `rtoSeconds`, los declarados `maxRpoSeconds` y `maxRtoSeconds`, cada tabla con su cantidad de filas y si su huella coincidió, cada consulta de integridad con sus violaciones, cantidad y bytes de assets, eventos de outbox pendientes, contadores de la reconciliación, acceso, cifrado (`aes-256-gcm`) y retención. No guarda claves de almacenamiento ni identificadores de cuentas, tenants, canvas o assets: las referencias a los artefactos quedan redactadas.
 
 ## Comportamiento ante fallos
 
@@ -154,14 +157,14 @@ El reporte guarda resultado, problemas, ID de la copia, instantes del snapshot, 
 
 ## Limpieza
 
-- `backup prune [-retention-days 14]` borra las copias válidas más antiguas que la retención, conserva siempre la válida más reciente, borra las incompletas de más de 24 h y nada más. Imprime `pruned <n> sets`.
+- `backup prune [-retention-days 14]` borra las copias válidas más antiguas que la retención, conserva siempre la válida más reciente, borra las incompletas de más de 24 h y nada más. Imprime `pruned <n> sets`. Si `PEPICANVAS_EVIDENCE_DIR` está definida, además ejecuta `Purge` de `internal/evidence` sobre esa raíz: borra las ejecuciones cuya retención venció y las `INCOMPLETE` de más de 24 h, y nada más, e imprime `purged <n> evidence runs`. Si esa limpieza falla, sale con código 1 y una línea `backup: evidence purge failed after <n> runs: ...`.
 - Las herramientas transmiten por tuberías y no escriben temporales fuera del repositorio; los temporales de una copia viven dentro de su directorio y se eliminan con ella.
 - Después de cada ejercicio, el operador elimina la base y el bucket destino y revoca o rota las credenciales usadas en `PEPICANVAS_RESTORE_*`. Ningún comando lo hace.
-- La evidencia de una ejecución se conserva durante su retención. `internal/evidence` define `Purge`, que borra las ejecuciones vencidas y las incompletas de más de 24 h, pero todavía no existe un comando que la ejecute.
+- La evidencia de una ejecución se conserva durante su retención y `backup prune` la borra al vencer. El operador programa `prune` junto con la copia diaria.
 
 ## Prueba
 
-`TestBackupAndRestoreEndToEnd` (`backend/cmd/backup`) corre con PostgreSQL 17.4 y MinIO reales, con `pg_dump` y `pg_restore` de la imagen fijada: crea una copia de dos tenants con una fila en cada tabla base de `public`, assets `ready`, uno `pending` y uno `quarantined` y eventos de outbox resueltos y pendientes; restaura en una base y un bucket nuevos con `PASS`, y comprueba que cada tabla coincide, que una escritura posterior al snapshot no aparece, que solo los assets `ready` se restauran y sirven, con sus bytes y su dueño, y que los eventos pendientes siguen sin resolver. También prueba un destino no limpio, una copia alterada, la guarda de aislamiento, una copia fallida que conserva la anterior y la retención.
+`TestBackupAndRestoreEndToEnd` (`backend/cmd/backup`) corre con PostgreSQL 17.4 y MinIO reales, con `pg_dump` y `pg_restore` de la imagen fijada: crea una copia de dos tenants con una fila en cada tabla base de `public`, assets `ready`, uno `pending` y uno `quarantined` y eventos de outbox resueltos y pendientes; restaura en una base y un bucket nuevos con `PASS`, y comprueba que cada tabla coincide, que una escritura posterior al snapshot no aparece, que solo los assets `ready` se restauran y sirven, con sus bytes y su dueño, y que los eventos pendientes siguen sin resolver. También prueba una restauración con `-max-rpo 1ns` que queda `INCONCLUSIVE` con `rpo_exceeded`, un destino no limpio, una copia alterada, la guarda de aislamiento, una copia fallida que conserva la anterior y la retención.
 
 ```sh
 cd backend && PEPICANVAS_REQUIRE_POSTGRES=1 go test -race -count=1 ./cmd/backup/...
