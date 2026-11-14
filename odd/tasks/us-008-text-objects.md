@@ -34,6 +34,15 @@ Scope: create and edit text objects with a fixed style through one HTTP object-m
 - Route: `POST /api/tenants/{tenantID}/canvases/{canvasID}/objects/mutations` with `{operation_id, lock_session_id?, type, mutation}`; each `type` has one registered decoder (`create_text`, `set_text`; US-009 adds `set_transform`, US-010 `delete_object`).
 - The text box is the object transform; text renders inside it top-left, `white-space: pre-wrap`, overflow visible.
 
+### API contract (T3 implements, T4 consumes)
+
+- `POST /api/tenants/{tenantID}/canvases/{canvasID}/objects/mutations`, ingress class `Session` (Origin + `X-CSRF-Token`), `edit` permission (owner and moderator), body `{"operation_id": string, "lock_session_id"?: string, "type": string, "mutation": object}`, unknown fields rejected.
+- `type: "create_text"`, `mutation: {"content", "size", "x", "y", "width", "height", "rotation"?}` (rotation defaults to 0); no lock needed.
+- `type: "set_text"`, `mutation: {"object_id", "content", "size"}`; needs `lock_session_id` of a lock session holding the object lease.
+- `200 {"revision", "object_id", "z"}`; a retry with the same `operation_id` and payload returns the same body.
+- Errors: `400 bad_request` (invalid body or text rule), `403 forbidden` (other tenant, revoked, inactive, missing object), `409 conflict` (operation ID reused with another payload), `409 not_lock_holder`, `410 lock_session_gone`.
+- The canvas snapshot `objects[]` gains `"size"` on text objects (absent on other kinds).
+
 ### Non-goals
 
 Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto enriquecido." Also: moving/resizing text (US-009), deletion (US-010), WebSocket transport (US-017), OBS private URL (US-021).
@@ -42,10 +51,10 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S2-S5, S7 | inline, test-first: domain text rules, `TextSize`, `SetText` (validate, fingerprint, fold, outbox codec, locking protection) | pending | |
-| T2 | S5, S6, S12, S16 | inline, test-first: migration `00013`, `CanvasStore` create/edit text, load with size | pending | |
-| T3 | S5-S10, S12-S15, S17-S19 | inline, test-first: object-mutation route with decoder registry, snapshot `size`, fake and PostgreSQL tests | pending | |
-| T4 | S1, S6, S7, S11, S20 | inline, test-first: `@fontsource/inter`, fixed text style in `CanvasSurface`, API client, editor text panel with lock, Vitest | pending | |
+| T1 | S2-S5, S7 | inline, test-first: domain text rules, `TextSize`, `SetText` (validate, fingerprint, fold, outbox codec, locking protection) | done | `582c52b` |
+| T2 | S5, S6, S12, S16 | gentle-ai-worker (context backstop), test-first: migration `00013`, `CanvasStore` create/edit text, load with size | done | `399a822` |
+| T3 | S5-S10, S12-S15, S17-S19 | gentle-ai-worker, test-first: object-mutation route with decoder registry, snapshot `size`, fake and PostgreSQL tests | done | `5799819` |
+| T4 | S1, S6, S7, S11, S20 | gentle-ai-worker (parallel with T2), test-first: `@fontsource/inter`, fixed text style in `CanvasSurface`, API client, editor text panel with lock, Vitest | done | `e7a905c`, `8f53e6a` |
 | T5 | S1, S4-S9, S11 | Playwright end-to-end over the real server | pending | |
 | T6 | all | docs (`docs/stack.md`), review assess, per-S verdicts | pending | |
 
@@ -53,3 +62,6 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 
 - **L1 (user request, verbatim).** "Empezá el desarrollo del issue US-008 (gh issue view 21). Trabajá solo en este worktree y en esta rama, que ya está creada desde origin/main (40c9505). Leé docs/roadmap.md (etapa 7, «Dependencias por etapa» y las reglas) y docs/stack.md antes de empezar, y seguí ODD: abrí el tracker en odd/tasks/ y desarrollá con test-first y commits de work-unit en esta rama. Nunca mergees ni pushees a main; el merge lo decido yo. El orden de merge de la etapa es US-008 → TE-016 → US-012 → TE-017. Este issue es el camino crítico y el único de la etapa con cupo para agregar dependencias (frontend/package.json, para incluir la fuente Inter). Crea la ruta HTTP de mutaciones de objetos del canvas con locking.ApplyLocked; diseñala para que US-009 y US-010 le agreguen su mutación en la etapa 8."
 - **L2 (controls, roadmap rule 2).** TE-012, TE-007, TE-014 and TE-015 are closed, so CONS-01, IDEM-01, WEB-01 and TRACE-01 are demonstrated in full. TE-016 and TE-017 are open in stage 7, so READY-01, SHUTDOWN-01 and RESTORE-01 are deferred.
+- **L3 (T2, T4).** Parallel workers. T2: migration 00013 also adds `set_text` to `canvas_outbox_kind_check`; Down refuses while `set_text` records exist and resets sizes to 48 on re-apply. The parent fixed the raw text seed in `cmd/server/main_test.go`. T4: `@fontsource/inter` 5.3.0, weight 700, imported by `CanvasSurface`; dist carries `inter-*-700-normal-*.woff2` and no googleapis URL. The white-space set mirrors Go `unicode.IsSpace` (U+0085 is space, U+FEFF is not). The overlay does not render `CanvasSurface` yet (US-021), so it gets the font when it does. Vitest 615 passed; lint, prettier, tsc and build clean.
+- **L4 (T3).** Route checks in order: authenticate, edit permission, decode, `canvas.Validate` (400), lock session ID format, `GuardMutation`, `Directory.Use`, `ApplyLocked`. A `set_text` retry needs the lease again (the gate checks it before the store replays). The span `route` attribute is cut to 64 bytes by TE-015. Full `go test ./... -count=1` exit 0.
+- **L5 (delivery strategy).** The branch passed the ~400-line slice (3924 authored lines in 5 commits, mostly tests). Delivery is one PR for #21 reviewed commit by commit; each commit is one work unit. Push and PR stay the user's decision.
