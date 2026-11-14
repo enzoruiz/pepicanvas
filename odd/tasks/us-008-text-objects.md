@@ -56,7 +56,7 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 | T3 | S5-S10, S12-S15, S17-S19 | gentle-ai-worker, test-first: object-mutation route with decoder registry, snapshot `size`, fake and PostgreSQL tests | done | `5799819` |
 | T4 | S1, S6, S7, S11, S20 | gentle-ai-worker (parallel with T2), test-first: `@fontsource/inter`, fixed text style in `CanvasSurface`, API client, editor text panel with lock, Vitest | done | `e7a905c`, `8f53e6a` |
 | T5 | S1, S4-S9, S11 | gentle-ai-worker: Playwright end-to-end over the real server | done | `627d30b` |
-| T6 | all | docs (`docs/stack.md`), review assess, per-S verdicts | blocked: native review needs the user's decision (L6) | `b453a42` |
+| T6 | all | docs (`docs/stack.md`), review assess, per-S verdicts | done (L7) | `b453a42` |
 
 ## Log
 
@@ -66,3 +66,4 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 - **L4 (T3).** Route checks in order: authenticate, edit permission, decode, `canvas.Validate` (400), lock session ID format, `GuardMutation`, `Directory.Use`, `ApplyLocked`. A `set_text` retry needs the lease again (the gate checks it before the store replays). The span `route` attribute is cut to 64 bytes by TE-015. Full `go test ./... -count=1` exit 0.
 - **L5 (delivery strategy).** The branch passed the ~400-line slice (3924 authored lines in 5 commits, mostly tests). Delivery is one PR for #21 reviewed commit by commit; each commit is one work unit. Push and PR stay the user's decision.
 - **L6 (T5, T6).** E2E `canvas-text.auth.mjs` passed on chrome-current, chrome-previous, edge-current and edge-previous, online and offline. Docs in `docs/stack.md` (`b453a42`); `scripts/check-control-contract.sh` OK. Review assess: native risk high, review due. START on the whole branch (40c9505..b453a42, 4464 lines) stopped with `lens_context_budget_exceeded`: no authority was created. Reviewing smaller candidates needs one detached worktree per commit (for example 399a822 migration and store, 5799819 route), which is a decision for the user. Per-S verdicts: S1-S10, S12-S15, S19, S20 PASS by the tests in T1-T5; S11 PASS on the editor side, the OBS side waits for US-021 (the overlay does not render `CanvasSurface` yet); S16-S18 deferred (own parts shown).
+- **L7 (user decision, verbatim).** "2" — RDD disabled for this clone (`gentle-ai review mode disable --scope clone`); no native review of the branch. Delivery follows ordinary repository policy; push, PR and merge stay the user's decision.
