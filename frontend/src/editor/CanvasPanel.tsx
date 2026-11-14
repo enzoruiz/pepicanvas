@@ -10,6 +10,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: the panel shows only the signed-in account's canvas.
 const inactiveMessage =
@@ -82,6 +83,9 @@ export function CanvasPanel({
   const [errors, setErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | undefined>();
+  // Bumped after a confirmed text mutation, so the canvas is read again.
+  const [reloads, setReloads] = useState(0);
   // A resize keeps its operation ID until it gets a definitive answer, so a
   // retry after a network failure is replayed instead of repeated.
   const pending = useRef<PendingResize | null>(null);
@@ -106,7 +110,7 @@ export function CanvasPanel({
     return () => {
       active = false;
     };
-  }, [onLoaded, refreshKey]);
+  }, [onLoaded, refreshKey, reloads]);
 
   async function submit(event: FormEvent<HTMLFormElement>, canvas: OwnCanvas) {
     event.preventDefault();
@@ -193,11 +197,19 @@ export function CanvasPanel({
                   content,
                 )
               }
+              selectedId={selectedId}
+              onSelect={setSelectedId}
             />
           </div>
           <LockOwners
             tenantId={state.canvas.tenantId}
             canvasId={state.canvas.canvasId}
+          />
+          <TextPanel
+            session={session}
+            canvas={state.canvas}
+            selectedId={selectedId}
+            onChanged={() => setReloads((count) => count + 1)}
           />
           <form
             aria-labelledby="canvas-size-heading"

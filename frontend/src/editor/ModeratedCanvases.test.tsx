@@ -170,6 +170,50 @@ describe("ModeratedCanvases", () => {
     expect(document.body.textContent).not.toContain(first.canvas);
   });
 
+  it("offers no text editing without a session", async () => {
+    replies.push(memberships(first), canvas(first.canvas, 1280, 720));
+    render(<ModeratedCanvases />);
+    await screen.findByText("1280 × 720");
+
+    expect(
+      screen.queryByRole("form", { name: "Add text" }),
+    ).not.toBeInTheDocument();
+  });
+
+  // A moderator may edit (owner and moderator hold the edit permission).
+  it("lets a moderator add text and refreshes that canvas", async () => {
+    replies.push(memberships(first), canvas(first.canvas, 1280, 720));
+    render(
+      <ModeratedCanvases
+        session={{
+          accountId: "0123456789abcdef0123456789abcdef",
+          email: "mod@example.com",
+          csrfToken: "csrf-mod",
+          operator: false,
+        }}
+      />,
+    );
+    await screen.findByText("1280 × 720");
+    expectReadOnly();
+
+    const form = within(screen.getByRole("form", { name: "Add text" }));
+    fireEvent.change(form.getByLabelText("Text"), {
+      target: { value: "From the moderator" },
+    });
+    replies.push(
+      json(200, { revision: 2, object_id: "obj-2", z: 1 }),
+      canvas(first.canvas, 1280, 720),
+    );
+    fireEvent.click(form.getByRole("button", { name: "Add text" }));
+
+    await waitFor(() => expect(calls).toHaveLength(4));
+    expect(calls.slice(2).map((call) => [call.method, call.path])).toEqual([
+      ["POST", `${canvasPath(first)}/objects/mutations`],
+      ["GET", canvasPath(first)],
+    ]);
+    expect(calls[2].headers["X-CSRF-Token"]).toBe("csrf-mod");
+  });
+
   it("shows who holds each lock of every moderated canvas", async () => {
     replies.push(
       memberships(first, second),
