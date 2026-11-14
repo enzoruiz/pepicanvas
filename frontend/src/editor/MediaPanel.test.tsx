@@ -220,7 +220,7 @@ describe("MediaPanel", () => {
       "media_rejected",
       422,
       "unsupported_kind",
-      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, or an audio or video file.",
+      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
     ],
     [
       "media_rejected",
@@ -369,7 +369,7 @@ describe("MediaPanel", () => {
       renderPanel();
       await ready();
 
-      choose("clip.mp4", "12345", "video/mp4");
+      choose("song.mp3", "12345", "audio/mpeg");
       replies.push(json(422, { error: "media_rejected", reason }));
       upload();
 
@@ -377,6 +377,108 @@ describe("MediaPanel", () => {
       expect(calls[1].headers["Content-Type"]).toBe("application/octet-stream");
     },
   );
+
+  // US-012: a video file names the video limits.
+  it.each([
+    [
+      "unsupported_kind",
+      "Only MP4 video with H.264 and, optionally, AAC audio is supported.",
+    ],
+    [
+      "invalid_metadata",
+      "The video's codec, duration, or dimensions could not be established from its content.",
+    ],
+    ["input_too_large", "The video is larger than 100 000 000 bytes."],
+    ["duration_exceeded", "The video is longer than 60 seconds."],
+    [
+      "dimensions_exceeded",
+      "The video must be at most 1920×1080 pixels, in either orientation.",
+    ],
+    [
+      "stream_count_exceeded",
+      "The video may have one H.264 video stream and at most one AAC audio stream.",
+    ],
+    ["type_mismatch", "The file content does not match its type."],
+    ["decode_failed", "The file could not be decoded completely."],
+    [
+      "resources_exceeded",
+      "The file needs more resources to check than allowed.",
+    ],
+  ])(
+    "names the video limits for %s on an MP4 file",
+    async (reason, message) => {
+      replies.push(json(200, usage(0)));
+      renderPanel();
+      await ready();
+
+      choose("clip.mp4", "12345", "video/mp4");
+      replies.push(json(422, { error: "media_rejected", reason }));
+      upload();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(calls[1].headers["Content-Type"]).toBe("video/mp4");
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it("rejects a WebM video without sending it", async () => {
+    replies.push(json(200, usage(0)));
+    const onUploaded = vi.fn();
+    renderPanel(onUploaded);
+    await ready();
+
+    choose("clip.webm", "12345", "video/webm");
+    upload();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only MP4 video with H.264 and, optionally, AAC audio is supported.",
+    );
+    await settled();
+    expect(calls).toHaveLength(1);
+    expect(onUploaded).not.toHaveBeenCalled();
+  });
+
+  it("tells its parent once about a confirmed video upload", async () => {
+    replies.push(json(200, usage(0)));
+    const onUploaded = vi.fn();
+    renderPanel(onUploaded);
+    await ready();
+
+    const file = choose("clip.mp4", "12345", "video/mp4");
+    replies.push(
+      json(201, {
+        asset_id: "dddddddddddddddddddddddddddddddd",
+        kind: "video",
+        object_id: "dddddddddddddddddddddddddddddddd",
+        usage: usage(5),
+      }),
+    );
+    upload();
+    await screen.findByText("File uploaded.");
+
+    expect(onUploaded).toHaveBeenCalledTimes(1);
+    expect(onUploaded).toHaveBeenCalledWith({
+      assetId: "dddddddddddddddddddddddddddddddd",
+      kind: "video",
+      objectId: "dddddddddddddddddddddddddddddddd",
+      usage: {
+        quotaBytes: 1_000_000_000,
+        usedBytes: 5,
+        reservedBytes: 0,
+        availableBytes: 999_999_995,
+      },
+    });
+    expect(calls[1]).toEqual({
+      method: "POST",
+      path: `${uploadsPath}?operation_id=operation-1&reference_id=reference-1`,
+      headers: {
+        "X-CSRF-Token": "csrf-token-value",
+        "Content-Type": "video/mp4",
+      },
+      body: undefined,
+      raw: file,
+    });
+  });
 
   it("rejects an SVG file without sending it", async () => {
     replies.push(json(200, usage(0)));
@@ -388,7 +490,7 @@ describe("MediaPanel", () => {
     upload();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, or an audio or video file.",
+      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
     );
     await settled();
     expect(calls).toHaveLength(1);
