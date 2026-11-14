@@ -118,6 +118,22 @@ describe("LockController", () => {
     controller.dispose();
   });
 
+  // A mutation under a lock names the session that holds it (US-008).
+  it("names the open session only while one is open", async () => {
+    const { queues, controller } = setup();
+    expect(controller.sessionId()).toBeUndefined();
+
+    queues.open.push(session("pls-1"));
+    queues.acquire.push(granted("obj-1"));
+    await controller.acquire("obj-1");
+    expect(controller.sessionId()).toBe("pls-1");
+
+    queues.release.push({ ok: true, value: undefined });
+    await controller.finish("obj-1");
+    expect(controller.sessionId()).toBeUndefined();
+    controller.dispose();
+  });
+
   it("shares one session open between concurrent acquires", async () => {
     const { client, queues, controller } = setup();
     queues.open.push(session("pls-1"));

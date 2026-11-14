@@ -118,6 +118,12 @@ export class LockController {
     return [...this.#held];
   }
 
+  // The open lock session, which a mutation under one of its locks names,
+  // or undefined while none is open.
+  sessionId(): string | undefined {
+    return this.#session?.id;
+  }
+
   async acquire(objectId: string): Promise<AcquireOutcome> {
     if (this.#disposed) return { kind: "failed", error: "unavailable" };
     this.#pending++;
