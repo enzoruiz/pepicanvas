@@ -92,7 +92,7 @@
       "filename": "clip.webm",
       "generation_args": ["-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc2=s=32x24:r=4:d=1", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-threads", "1", "-c:v", "libvpx-vp9", "-deadline", "good", "-cpu-used", "0", "-row-mt", "0", "-tile-columns", "0", "-frame-parallel", "0", "-lag-in-frames", "0", "-flags:v", "+bitexact", "-c:a", "opus", "-strict", "experimental", "-b:a", "64k", "-flags:a", "+bitexact", "-shortest", "-fflags", "+bitexact", "-f", "webm"],
       "sha256": "2c4f08b483f7c670fb6316e135172fa5cf950cff329746e786fa47cfb413cbd2",
-      "kind": "video", "container": "webm", "video_codec": "vp9", "audio_codec": "opus", "width": 32, "height": 24, "duration_ns": 1004000000, "stream_count": 2
+      "kind": "video", "container": "webm", "video_codec": "vp9", "audio_codec": "opus", "width": 32, "height": 24, "duration_ns": 1004000000, "stream_count": 2, "rejection": "unsupported_kind"
     }
   ]
 }

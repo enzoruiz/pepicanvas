@@ -12,9 +12,9 @@ type Limits struct {
 	MaxGIFBytes            int64
 	MaxAudioBytes          int64
 	MaxVideoBytes          int64
-	MaxWidth               int   // Video only.
-	MaxHeight              int   // Video only.
-	MaxPixels              int64 // Video only.
+	MaxVideoLongSide       int   // Longer side of a video frame, in either orientation.
+	MaxVideoShortSide      int   // Shorter side of a video frame, in either orientation.
+	MaxVideoPixels         int64 // Pixels of a video frame.
 	MaxImageWidth          int   // Images and every GIF frame.
 	MaxImageHeight         int   // Images and every GIF frame.
 	MaxGIFDuration         time.Duration
@@ -36,15 +36,15 @@ func DefaultLimits() Limits {
 		MaxImageBytes:          10_000_000,
 		MaxGIFBytes:            10_000_000,
 		MaxAudioBytes:          50 * mebibyte,
-		MaxVideoBytes:          250 * mebibyte,
-		MaxWidth:               3840,
-		MaxHeight:              3840,
-		MaxPixels:              8_294_400,
+		MaxVideoBytes:          100_000_000,
+		MaxVideoLongSide:       1920,
+		MaxVideoShortSide:      1080,
+		MaxVideoPixels:         2_073_600,
 		MaxImageWidth:          4096,
 		MaxImageHeight:         4096,
 		MaxGIFDuration:         120 * time.Second,
 		MaxAudioDuration:       600 * time.Second,
-		MaxVideoDuration:       600 * time.Second,
+		MaxVideoDuration:       60 * time.Second,
 		MaxGIFFrames:           3600,
 		MaxStreams:             8,
 		InspectionTimeout:      30 * time.Second,
@@ -59,7 +59,7 @@ func DefaultLimits() Limits {
 func (limits Limits) Validate() error {
 	if limits.MaxImageBytes <= 0 || limits.MaxGIFBytes <= 0 ||
 		limits.MaxAudioBytes <= 0 || limits.MaxVideoBytes <= 0 ||
-		limits.MaxWidth <= 0 || limits.MaxHeight <= 0 || limits.MaxPixels <= 0 ||
+		limits.MaxVideoLongSide <= 0 || limits.MaxVideoShortSide <= 0 || limits.MaxVideoPixels <= 0 ||
 		limits.MaxImageWidth <= 0 || limits.MaxImageHeight <= 0 ||
 		limits.MaxGIFDuration <= 0 || limits.MaxAudioDuration <= 0 || limits.MaxVideoDuration <= 0 ||
 		limits.MaxGIFFrames <= 0 || limits.MaxStreams <= 0 ||

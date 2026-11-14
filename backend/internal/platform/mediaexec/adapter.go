@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,9 +119,27 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 			return media.Inspection{}, rejectContent(err, "")
 		}
 	}
+	// ffprobe's ISO family also admits MOV and 3GP; a video is MP4 only
+	// when its file type box carries an MP4 brand.
+	if inspection.Kind == media.KindVideo {
+		if err := checkStagedMP4(input); err != nil {
+			return media.Inspection{}, rejectContent(err, "")
+		}
+	}
 	inspection.MediaType = format.mediaType()
 	if err := media.Validate(inspection, adapter.config.Limits); err != nil {
 		return media.Inspection{}, err
+	}
+	// The frame probe decodes the video stream only once its declared
+	// metadata is within the limits.
+	if inspection.Kind == media.KindVideo {
+		frames, _, runErr := adapter.run(ctx, execution, budget, frameCommand(adapter.config, dir, input))
+		if runErr != nil {
+			return media.Inspection{}, rejectContent(runErr, media.RejectionDecodeFailed)
+		}
+		if err := checkVideoFrames(format, frames); err != nil {
+			return media.Inspection{}, rejectContent(err, "")
+		}
 	}
 	_, diagnosed, err := adapter.run(ctx, execution, budget, decodeCommand(adapter.config, dir, input))
 	if err != nil {
@@ -148,6 +167,25 @@ func checkStagedGIF(input string) error {
 	}
 	defer file.Close()
 	return gifFramesFitScreen(file)
+}
+
+// checkStagedMP4 requires the staged input to sniff as video/mp4, the rule
+// the content route applies to the bytes it serves.
+func checkStagedMP4(input string) error {
+	file, err := os.Open(input)
+	if err != nil {
+		return newError(ErrorStagingFailed)
+	}
+	defer file.Close()
+	header := make([]byte, 512)
+	count, err := io.ReadFull(file, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return newError(ErrorStagingFailed)
+	}
+	if http.DetectContentType(header[:count]) != "video/mp4" {
+		return newError(ErrorUnsupportedMedia)
+	}
+	return nil
 }
 
 func (adapter *Adapter) stage(ctx context.Context, source io.Reader) (dir, input string, inputBytes int64, resultErr error) {

@@ -2,6 +2,7 @@ package media
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -19,14 +20,14 @@ func TestDefaultLimitsMatchApprovedMVPMatrix(t *testing.T) {
 	if limits.MaxImageWidth != 4096 || limits.MaxImageHeight != 4096 {
 		t.Fatalf("image/GIF dimension limits = %dx%d, want 4096x4096", limits.MaxImageWidth, limits.MaxImageHeight)
 	}
-	if limits.MaxAudioBytes != 50*mebibyte || limits.MaxVideoBytes != 250*mebibyte {
-		t.Fatalf("audio/video byte limits = %d/%d, want %d/%d", limits.MaxAudioBytes, limits.MaxVideoBytes, 50*mebibyte, 250*mebibyte)
+	if limits.MaxAudioBytes != 50*mebibyte || limits.MaxVideoBytes != 100_000_000 {
+		t.Fatalf("audio/video byte limits = %d/%d, want %d/100000000", limits.MaxAudioBytes, limits.MaxVideoBytes, 50*mebibyte)
 	}
-	if limits.MaxWidth != 3840 || limits.MaxHeight != 3840 || limits.MaxPixels != 8_294_400 {
-		t.Fatalf("dimension limits = %dx%d/%d, want 3840x3840/8294400", limits.MaxWidth, limits.MaxHeight, limits.MaxPixels)
+	if limits.MaxVideoLongSide != 1920 || limits.MaxVideoShortSide != 1080 || limits.MaxVideoPixels != 2_073_600 {
+		t.Fatalf("video frame limits = %d long/%d short/%d pixels, want 1920/1080/2073600", limits.MaxVideoLongSide, limits.MaxVideoShortSide, limits.MaxVideoPixels)
 	}
-	if limits.MaxGIFDuration != 120*time.Second || limits.MaxAudioDuration != 600*time.Second || limits.MaxVideoDuration != 600*time.Second {
-		t.Fatalf("duration limits = %s/%s/%s, want 2m/10m/10m", limits.MaxGIFDuration, limits.MaxAudioDuration, limits.MaxVideoDuration)
+	if limits.MaxGIFDuration != 120*time.Second || limits.MaxAudioDuration != 600*time.Second || limits.MaxVideoDuration != 60*time.Second {
+		t.Fatalf("duration limits = %s/%s/%s, want 2m/10m/1m", limits.MaxGIFDuration, limits.MaxAudioDuration, limits.MaxVideoDuration)
 	}
 	if limits.MaxGIFFrames != 3600 || limits.MaxStreams != 8 {
 		t.Fatalf("count limits = %d frames/%d streams, want 3600/8", limits.MaxGIFFrames, limits.MaxStreams)
@@ -53,9 +54,9 @@ func TestLimitsValidateRejectsNonPositiveConfiguration(t *testing.T) {
 		{name: "GIF bytes", mutate: func(l *Limits) { l.MaxGIFBytes = -1 }},
 		{name: "audio bytes", mutate: func(l *Limits) { l.MaxAudioBytes = 0 }},
 		{name: "video bytes", mutate: func(l *Limits) { l.MaxVideoBytes = -1 }},
-		{name: "width", mutate: func(l *Limits) { l.MaxWidth = 0 }},
-		{name: "height", mutate: func(l *Limits) { l.MaxHeight = -1 }},
-		{name: "pixels", mutate: func(l *Limits) { l.MaxPixels = 0 }},
+		{name: "video long side", mutate: func(l *Limits) { l.MaxVideoLongSide = 0 }},
+		{name: "video short side", mutate: func(l *Limits) { l.MaxVideoShortSide = -1 }},
+		{name: "video pixels", mutate: func(l *Limits) { l.MaxVideoPixels = 0 }},
 		{name: "image width", mutate: func(l *Limits) { l.MaxImageWidth = 0 }},
 		{name: "image height", mutate: func(l *Limits) { l.MaxImageHeight = -1 }},
 		{name: "GIF duration", mutate: func(l *Limits) { l.MaxGIFDuration = -time.Second }},
@@ -104,10 +105,10 @@ func TestValidateAcceptsExactBoundariesAndRejectsOneBeyond(t *testing.T) {
 		{name: "video bytes exact", inspection: withBytes(validInspection(KindVideo), limits.MaxVideoBytes), limits: limits},
 		{name: "video bytes one beyond", inspection: withBytes(validInspection(KindVideo), limits.MaxVideoBytes+1), limits: limits, wantCode: RejectionInputTooLarge},
 		{name: "horizontal dimensions exact", inspection: withDimensions(validInspection(KindImage), 3840, 2160), limits: limits},
-		{name: "vertical dimensions exact", inspection: withDimensions(validInspection(KindVideo), 2160, 3840), limits: limits},
+		{name: "vertical dimensions exact", inspection: withDimensions(validInspection(KindVideo), 1080, 1920), limits: limits},
 		{name: "image width one beyond", inspection: withDimensions(validInspection(KindImage), limits.MaxImageWidth+1, 1), limits: limits, wantCode: RejectionDimensionsExceeded},
 		{name: "GIF height one beyond", inspection: withGIFDimensions(validInspection(KindGIF), 1, limits.MaxImageHeight+1), limits: limits, wantCode: RejectionDimensionsExceeded},
-		{name: "video width one beyond", inspection: withDimensions(validInspection(KindVideo), limits.MaxWidth+1, 1), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "video long side one beyond", inspection: withDimensions(validInspection(KindVideo), limits.MaxVideoLongSide+1, 1), limits: limits, wantCode: RejectionDimensionsExceeded},
 		{name: "pixels exact", inspection: withDimensions(validInspection(KindVideo), 1, 11), limits: withMaxPixels(limits, 11)},
 		{name: "pixels one beyond", inspection: withDimensions(validInspection(KindVideo), 3, 4), limits: withMaxPixels(limits, 11), wantCode: RejectionDimensionsExceeded},
 		{name: "GIF duration exact", inspection: withDuration(validInspection(KindGIF), limits.MaxGIFDuration), limits: limits},
@@ -151,10 +152,10 @@ func TestValidateHonorsCustomLimitsAtExactBoundaryAndOneBeyond(t *testing.T) {
 	axisLimits := DefaultLimits()
 	axisLimits.MaxImageWidth = 20
 	axisLimits.MaxImageHeight = 20
-	axisLimits.MaxWidth = 20
-	axisLimits.MaxHeight = 20
+	axisLimits.MaxVideoLongSide = 20
+	axisLimits.MaxVideoShortSide = 10
 	pixelLimits := DefaultLimits()
-	pixelLimits.MaxPixels = 11
+	pixelLimits.MaxVideoPixels = 11
 	durationLimits := DefaultLimits()
 	durationLimits.MaxAudioDuration = 2 * time.Second
 	frameLimits := DefaultLimits()
@@ -170,11 +171,13 @@ func TestValidateHonorsCustomLimitsAtExactBoundaryAndOneBeyond(t *testing.T) {
 	}{
 		{name: "bytes exact", inspection: withBytes(validInspection(KindImage), byteLimits.MaxImageBytes), limits: byteLimits},
 		{name: "bytes one beyond", inspection: withBytes(validInspection(KindImage), byteLimits.MaxImageBytes+1), limits: byteLimits, wantCode: RejectionInputTooLarge},
-		{name: "width exact", inspection: withDimensions(validInspection(KindImage), axisLimits.MaxWidth, 1), limits: axisLimits},
-		{name: "width one beyond", inspection: withDimensions(validInspection(KindImage), axisLimits.MaxWidth+1, 1), limits: axisLimits, wantCode: RejectionDimensionsExceeded},
-		{name: "height exact", inspection: withDimensions(validInspection(KindVideo), 1, axisLimits.MaxHeight), limits: axisLimits},
-		{name: "height one beyond", inspection: withDimensions(validInspection(KindVideo), 1, axisLimits.MaxHeight+1), limits: axisLimits, wantCode: RejectionDimensionsExceeded},
-		{name: "pixels exact", inspection: withDimensions(validInspection(KindVideo), 1, int(pixelLimits.MaxPixels)), limits: pixelLimits},
+		{name: "width exact", inspection: withDimensions(validInspection(KindImage), axisLimits.MaxImageWidth, 1), limits: axisLimits},
+		{name: "width one beyond", inspection: withDimensions(validInspection(KindImage), axisLimits.MaxImageWidth+1, 1), limits: axisLimits, wantCode: RejectionDimensionsExceeded},
+		{name: "video long side exact", inspection: withDimensions(validInspection(KindVideo), 1, axisLimits.MaxVideoLongSide), limits: axisLimits},
+		{name: "video long side one beyond", inspection: withDimensions(validInspection(KindVideo), 1, axisLimits.MaxVideoLongSide+1), limits: axisLimits, wantCode: RejectionDimensionsExceeded},
+		{name: "video short side exact", inspection: withDimensions(validInspection(KindVideo), axisLimits.MaxVideoShortSide, axisLimits.MaxVideoShortSide), limits: axisLimits},
+		{name: "video short side one beyond", inspection: withDimensions(validInspection(KindVideo), axisLimits.MaxVideoShortSide+1, axisLimits.MaxVideoShortSide+1), limits: axisLimits, wantCode: RejectionDimensionsExceeded},
+		{name: "pixels exact", inspection: withDimensions(validInspection(KindVideo), 1, int(pixelLimits.MaxVideoPixels)), limits: pixelLimits},
 		{name: "pixels one beyond", inspection: withDimensions(validInspection(KindVideo), 3, 4), limits: pixelLimits, wantCode: RejectionDimensionsExceeded},
 		{name: "duration exact", inspection: withDuration(validInspection(KindAudio), durationLimits.MaxAudioDuration), limits: durationLimits},
 		{name: "duration one beyond", inspection: withDuration(validInspection(KindAudio), durationLimits.MaxAudioDuration+time.Nanosecond), limits: durationLimits, wantCode: RejectionDurationExceeded},
@@ -367,7 +370,7 @@ func dimensions(count, width, height int) []Dimensions {
 }
 
 func withMaxPixels(limits Limits, maxPixels int64) Limits {
-	limits.MaxPixels = maxPixels
+	limits.MaxVideoPixels = maxPixels
 	return limits
 }
 
@@ -409,11 +412,6 @@ func TestValidateAppliesTheImageLimitsToImagesAndEveryGIFFrame(t *testing.T) {
 		{name: "GIF frame 4096x4096", inspection: gifFrames(4096, 4096)},
 		{name: "GIF frame width 4097", inspection: gifFrames(4097, 4096), wantCode: RejectionDimensionsExceeded},
 		{name: "GIF frame height 4097", inspection: gifFrames(4096, 4097), wantCode: RejectionDimensionsExceeded},
-		{name: "video keeps 3840x2160", inspection: withDimensions(validInspection(KindVideo), 3840, 2160)},
-		{name: "video keeps width 3841 rejected", inspection: withDimensions(validInspection(KindVideo), 3841, 1), wantCode: RejectionDimensionsExceeded},
-		{name: "video keeps height 3841 rejected", inspection: withDimensions(validInspection(KindVideo), 1, 3841), wantCode: RejectionDimensionsExceeded},
-		{name: "video keeps the pixel cap", inspection: withDimensions(validInspection(KindVideo), 3840, 2161), wantCode: RejectionDimensionsExceeded},
-		{name: "video keeps 250 MiB", inspection: withBytes(validInspection(KindVideo), 250*1024*1024)},
 		{name: "media type does not affect validation", inspection: withMediaType(validInspection(KindImage), "image/svg+xml")},
 	}
 
@@ -447,4 +445,56 @@ func TestRejectPanicsOnAnUnknownCode(t *testing.T) {
 func withMediaType(inspection Inspection, mediaType string) Inspection {
 	inspection.MediaType = mediaType
 	return inspection
+}
+
+// TestValidateAppliesTheVideoLimitsInBothOrientations pins the US-012 video
+// limits: one long and one short side shared by landscape and portrait.
+func TestValidateAppliesTheVideoLimitsInBothOrientations(t *testing.T) {
+	t.Parallel()
+
+	limits := DefaultLimits()
+	pixelLimits := DefaultLimits()
+	pixelLimits.MaxVideoPixels = 1000
+	hugeLimits := DefaultLimits()
+	hugeLimits.MaxVideoLongSide = math.MaxInt
+	hugeLimits.MaxVideoShortSide = math.MaxInt
+	hugeLimits.MaxVideoPixels = math.MaxInt64
+	tests := []struct {
+		name       string
+		inspection Inspection
+		limits     Limits
+		wantCode   RejectionCode
+	}{
+		{name: "landscape 1920x1080", inspection: withDimensions(validInspection(KindVideo), 1920, 1080), limits: limits},
+		{name: "portrait 1080x1920", inspection: withDimensions(validInspection(KindVideo), 1080, 1920), limits: limits},
+		{name: "landscape long side 1921", inspection: withDimensions(validInspection(KindVideo), 1921, 1080), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "portrait long side 1921", inspection: withDimensions(validInspection(KindVideo), 1080, 1921), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "landscape short side 1081", inspection: withDimensions(validInspection(KindVideo), 1920, 1081), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "portrait short side 1081", inspection: withDimensions(validInspection(KindVideo), 1081, 1920), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "square 1080x1080", inspection: withDimensions(validInspection(KindVideo), 1080, 1080), limits: limits},
+		{name: "square 1081x1081", inspection: withDimensions(validInspection(KindVideo), 1081, 1081), limits: limits, wantCode: RejectionDimensionsExceeded},
+		{name: "pixels exactly at a stricter cap", inspection: withDimensions(validInspection(KindVideo), 40, 25), limits: pixelLimits},
+		{name: "portrait pixels exactly at a stricter cap", inspection: withDimensions(validInspection(KindVideo), 25, 40), limits: pixelLimits},
+		{name: "pixels one row beyond a stricter cap", inspection: withDimensions(validInspection(KindVideo), 40, 26), limits: pixelLimits, wantCode: RejectionDimensionsExceeded},
+		{name: "pixel product overflow", inspection: withDimensions(validInspection(KindVideo), 1<<40, 1<<40), limits: hugeLimits, wantCode: RejectionDimensionsExceeded},
+		{name: "bytes exactly 100000000", inspection: withBytes(validInspection(KindVideo), 100_000_000), limits: limits},
+		{name: "bytes 100000001", inspection: withBytes(validInspection(KindVideo), 100_000_001), limits: limits, wantCode: RejectionInputTooLarge},
+		{name: "duration exactly 60 s", inspection: withDuration(validInspection(KindVideo), 60*time.Second), limits: limits},
+		{name: "duration 60.001 s", inspection: withDuration(validInspection(KindVideo), 60*time.Second+time.Millisecond), limits: limits, wantCode: RejectionDurationExceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := Validate(tt.inspection, tt.limits)
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("Validate() error = %v, want nil", err)
+				}
+				return
+			}
+			assertRejection(t, err, tt.wantCode)
+		})
+	}
 }

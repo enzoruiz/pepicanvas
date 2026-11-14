@@ -44,7 +44,7 @@ var errorMessages = map[ErrorCode]string{
 	ErrorCommandFailed:          "media inspection command failed",
 	ErrorTimeout:                "media inspection timed out",
 	ErrorOutputOverflow:         "media tool output exceeds the allowed size",
-	ErrorInvalidFrames:          "GIF frame metadata is invalid",
+	ErrorInvalidFrames:          "media frame metadata is invalid",
 	ErrorCleanupFailed:          "media inspection cleanup failed",
 	ErrorContainmentUnavailable: "media containment is unavailable",
 	ErrorContainmentSetup:       "media containment setup failed",
@@ -84,7 +84,6 @@ const (
 	containerFLAC         container = "flac"
 	containerOgg          container = "ogg"
 	containerISOBaseMedia container = "iso_base_media"
-	containerWebM         container = "webm"
 )
 
 // normalizedFormat is adapter-internal evidence used by later command slices.
@@ -93,8 +92,10 @@ type normalizedFormat struct {
 	container  container
 	videoCodec string
 	audioCodec string
-	// declared is the GIF stream size every decoded frame must match.
-	declared media.Dimensions
+	// declared is the GIF or video stream size every decoded frame must
+	// match, and declaredFrames the video frame count the decode must reach.
+	declared       media.Dimensions
+	declaredFrames int
 }
 
 // mediaType is the content-derived type of the classified container.
@@ -121,8 +122,6 @@ func (format normalizedFormat) mediaType() string {
 			return "audio/mp4"
 		}
 		return "video/mp4"
-	case containerWebM:
-		return "video/webm"
 	default:
 		return ""
 	}
@@ -154,7 +153,8 @@ type probeStream struct {
 // Callers MUST pass the inspection to media.Validate with their selected limits
 // before accepting it. GIF output is intentionally incomplete until a later
 // all-frame probe supplies one verified dimension per frame; that case returns
-// ErrorFrameMetadataRequired.
+// ErrorFrameMetadataRequired. A video is complete, but the caller must still
+// confirm its MP4 signature and its decoded frames against the declared ones.
 func NormalizeProbe(data []byte, inputBytes, maxJSONBytes int64) (media.Inspection, normalizedFormat, error) {
 	if inputBytes <= 0 || maxJSONBytes <= 0 || len(data) == 0 {
 		return media.Inspection{}, normalizedFormat{}, newError(ErrorInvalidProbe)
@@ -230,8 +230,6 @@ func classify(document probeDocument, inputBytes int64, formatDuration time.Dura
 		return classifyAudio(base, videos, audios, containerOgg, formatDuration, formatHasDuration, func(codec string) bool { return codec == "vorbis" || codec == "opus" })
 	case "mov,mp4,m4a,3gp,3g2,mj2":
 		return classifyISOBaseMedia(base, videos, audios, formatDuration, formatHasDuration)
-	case "matroska,webm":
-		return classifyVideo(base, videos, audios, containerWebM, "vp9", "opus", formatDuration, formatHasDuration)
 	default:
 		return media.Inspection{}, normalizedFormat{}, ErrorUnsupportedMedia
 	}
@@ -349,6 +347,10 @@ func classifyVideo(base media.Inspection, videos, audios []probeStream, normaliz
 	if len(audios) == 1 && (audios[0].Width != 0 || audios[0].Height != 0) {
 		return media.Inspection{}, normalizedFormat{}, ErrorInvalidProbe
 	}
+	frames, err := strconv.Atoi(videos[0].Frames)
+	if err != nil || frames <= 0 {
+		return media.Inspection{}, normalizedFormat{}, ErrorInvalidProbe
+	}
 	durationSources := []json.RawMessage{videos[0].Duration}
 	if len(audios) == 1 {
 		durationSources = append(durationSources, audios[0].Duration)
@@ -360,7 +362,10 @@ func classifyVideo(base media.Inspection, videos, audios []probeStream, normaliz
 	base.Kind = media.KindVideo
 	base.Dimensions = media.Dimensions{Width: videos[0].Width, Height: videos[0].Height}
 	base.Duration = duration
-	normalized := normalizedFormat{container: normalizedContainer, videoCodec: videoCodec}
+	normalized := normalizedFormat{
+		container: normalizedContainer, videoCodec: videoCodec,
+		declared: base.Dimensions, declaredFrames: frames,
+	}
 	if len(audios) == 1 {
 		normalized.audioCodec = audioCodec
 	}

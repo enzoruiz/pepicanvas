@@ -313,7 +313,8 @@ func TestInspectOrchestratesApprovedKindsAndCompleteDecode(t *testing.T) {
 		{name: "JPEG", metadata: `{"format":{"format_name":"jpeg_pipe"},"streams":[{"codec_type":"video","codec_name":"mjpeg","width":10,"height":20}]}`, want: media.Inspection{Kind: media.KindImage, MediaType: "image/jpeg", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}}, wantCalls: 2},
 		{name: "WebP", metadata: `{"format":{"format_name":"webp_pipe"},"streams":[{"codec_type":"video","codec_name":"webp","width":10,"height":20}]}`, want: media.Inspection{Kind: media.KindImage, MediaType: "image/webp", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}}, wantCalls: 2},
 		{name: "audio", metadata: audioProbe(), want: media.Inspection{Kind: media.KindAudio, MediaType: "audio/mpeg", InputBytes: 1, StreamCount: 1, Duration: time.Second}, wantCalls: 2},
-		{name: "video", metadata: videoProbeJSON(), want: media.Inspection{Kind: media.KindVideo, MediaType: "video/webm", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}, Duration: time.Second}, wantCalls: 2},
+		{name: "video", metadata: videoProbeJSON(), frames: `{"frames":[{"width":10,"height":20,"side_data_list":[{}]},{"width":10,"height":20}]}`, input: mp4Header("mp42"), want: media.Inspection{Kind: media.KindVideo, MediaType: "video/mp4", InputBytes: int64(len(mp4Header("mp42"))), StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}, Duration: time.Second}, wantCalls: 3},
+		{name: "M4A audio needs no MP4 signature", metadata: m4aProbe(), want: media.Inspection{Kind: media.KindAudio, MediaType: "audio/mp4", InputBytes: 1, StreamCount: 1, Duration: time.Second}, wantCalls: 2},
 		{name: "GIF all frames", metadata: gifProbe(), frames: `{"frames":[{"width":10,"height":20},{"width":10,"height":20}]}`, input: validGIF, want: media.Inspection{Kind: media.KindGIF, MediaType: "image/gif", InputBytes: int64(len(validGIF)), StreamCount: 1, Duration: time.Second, GIFFrameCount: 2, GIFFrameDimensions: []media.Dimensions{{Width: 10, Height: 20}, {Width: 10, Height: 20}}}, wantCalls: 3},
 	}
 
@@ -610,7 +611,118 @@ func audioProbe() string {
 }
 
 func videoProbeJSON() string {
-	return `{"format":{"format_name":"matroska,webm","duration":"1"},"streams":[{"codec_type":"video","codec_name":"vp9","width":10,"height":20,"duration":"1"}]}`
+	return `{"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"1"},"streams":[{"codec_type":"video","codec_name":"h264","width":10,"height":20,"duration":"1","nb_frames":"2"}]}`
+}
+
+func m4aProbe() string {
+	return `{"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"1"},"streams":[{"codec_type":"audio","codec_name":"aac","duration":"1"}]}`
+}
+
+// mp4Header is an ISO file type box with one major and one compatible brand.
+func mp4Header(brand string) []byte {
+	header := []byte("\x00\x00\x00\x18ftyp")
+	header = append(header, brand...)
+	header = append(header, 0, 0, 0, 0)
+	header = append(header, brand...)
+	return append(header, "isom"...)
+}
+
+func videoFrames(width, height, count int) string {
+	frames := make([]string, count)
+	for index := range frames {
+		frames[index] = fmt.Sprintf(`{"width":%d,"height":%d}`, width, height)
+	}
+	return `{"frames":[` + strings.Join(frames, ",") + `]}`
+}
+
+// TestInspectVideoChecksContainerLimitsAndDecodedFrames pins the US-012
+// video rules: only an MP4 signature is a video container, the declared
+// metadata is validated before any frame is decoded, and the decoded frames
+// must match the declared size and count.
+func TestInspectVideoChecksContainerLimitsAndDecodedFrames(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stageMetadata = "metadata"
+		stageFrames   = "frames"
+		stageDecode   = "decode"
+	)
+	largeVideo := strings.NewReplacer(`"width":10`, `"width":1922`, `"height":20`, `"height":1080`).Replace(videoProbeJSON())
+	portraitVideo := strings.NewReplacer(`"width":10`, `"width":1080`, `"height":20`, `"height":1922`).Replace(videoProbeJSON())
+	longVideo := strings.ReplaceAll(videoProbeJSON(), `"duration":"1"`, `"duration":"60.001000"`)
+	tests := []struct {
+		name     string
+		metadata string
+		frames   string
+		input    []byte
+		stderr   map[string]string
+		fail     map[string]Result
+		want     media.RejectionCode
+		calls    int
+	}{
+		{name: "QuickTime brand", metadata: videoProbeJSON(), input: mp4Header("qt  "), want: media.RejectionUnsupportedKind, calls: 1},
+		{name: "3GP brand", metadata: videoProbeJSON(), input: mp4Header("3gp4"), want: media.RejectionUnsupportedKind, calls: 1},
+		{name: "no file type box", metadata: videoProbeJSON(), input: []byte("x"), want: media.RejectionUnsupportedKind, calls: 1},
+		{name: "landscape over the long side", metadata: largeVideo, want: media.RejectionDimensionsExceeded, calls: 1},
+		{name: "portrait over the long side", metadata: portraitVideo, want: media.RejectionDimensionsExceeded, calls: 1},
+		{name: "duration over 60 s", metadata: longVideo, want: media.RejectionDurationExceeded, calls: 1},
+		{name: "frame count not declared", metadata: strings.Replace(videoProbeJSON(), `,"nb_frames":"2"`, "", 1), want: media.RejectionInvalidMetadata, calls: 1},
+		{name: "frames are not decodable", metadata: videoProbeJSON(), fail: map[string]Result{stageFrames: FailedResult(FailureToolExit)}, want: media.RejectionDecodeFailed, calls: 2},
+		{name: "frame metadata is malformed", metadata: videoProbeJSON(), frames: `{"frames":[`, want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "no decoded frame", metadata: videoProbeJSON(), frames: `{"frames":[]}`, want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "fewer decoded frames than declared", metadata: videoProbeJSON(), frames: videoFrames(10, 20, 1), want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "more decoded frames than declared", metadata: videoProbeJSON(), frames: videoFrames(10, 20, 3), want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "decoded frame wider than declared", metadata: videoProbeJSON(), frames: `{"frames":[{"width":10,"height":20},{"width":12,"height":20}]}`, want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "decoded frame shorter than declared", metadata: videoProbeJSON(), frames: `{"frames":[{"width":10,"height":18},{"width":10,"height":20}]}`, want: media.RejectionInvalidMetadata, calls: 2},
+		{name: "frame probe CPU limit", metadata: videoProbeJSON(), fail: map[string]Result{stageFrames: FailedResult(FailureCPULimit)}, want: media.RejectionResourcesExceeded, calls: 2},
+		{name: "full decode fails", metadata: videoProbeJSON(), frames: videoFrames(10, 20, 2), fail: map[string]Result{stageDecode: FailedResult(FailureToolExit)}, want: media.RejectionDecodeFailed, calls: 3},
+		{name: "full decode reports an error", metadata: videoProbeJSON(), frames: videoFrames(10, 20, 2), stderr: map[string]string{stageDecode: "error while decoding MB"}, want: media.RejectionDecodeFailed, calls: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			config := testConfig(t)
+			calls := 0
+			adapter, err := New(config, beginFunc(func(context.Context, media.Limits) (Execution, Result) {
+				return &stagedExecution{run: func(command Command, stdout, stderr io.Writer) Result {
+					calls++
+					stage := stageDecode
+					output := ""
+					switch {
+					case command.Path == config.FFprobePath && contains(command.Args, "-show_frames"):
+						stage, output = stageFrames, tt.frames
+					case command.Path == config.FFprobePath:
+						stage, output = stageMetadata, tt.metadata
+					}
+					if result, failed := tt.fail[stage]; failed {
+						return result
+					}
+					_, _ = io.WriteString(stderr, tt.stderr[stage])
+					_, _ = io.WriteString(stdout, output)
+					return SuccessfulResult()
+				}}, SuccessfulResult()
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := tt.input
+			if input == nil {
+				input = mp4Header("mp42")
+			}
+			inspection, err := adapter.Inspect(context.Background(), bytes.NewReader(input))
+			assertRejectionCode(t, err, tt.want)
+			if !reflect.DeepEqual(inspection, media.Inspection{}) {
+				t.Fatalf("inspection = %#v, want zero value after a rejection", inspection)
+			}
+			if calls != tt.calls {
+				t.Fatalf("runner calls = %d, want %d", calls, tt.calls)
+			}
+			entries, readErr := os.ReadDir(config.TempRoot)
+			if readErr != nil || len(entries) != 0 {
+				t.Fatalf("temp root entries = %v, %v, want empty after a rejection", entries, readErr)
+			}
+		})
+	}
 }
 
 func gifProbe() string {

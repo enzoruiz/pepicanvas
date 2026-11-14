@@ -22,7 +22,9 @@ func frameCommand(config Config, dir, input string) Command {
 		"-hide_banner", "-v", "error", "-nostdin",
 		"-protocol_whitelist", "file",
 		"-select_streams", "v:0", "-show_frames",
-		"-show_entries", "frame=width,height",
+		// ffprobe always lists frame side data, such as the x264 SEI
+		// message; the empty selection drops every entry of it.
+		"-show_entries", "frame=width,height:frame_side_data=",
 		"-of", "json", input,
 	)
 }
