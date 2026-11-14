@@ -55,8 +55,8 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 | T2 | S5, S6, S12, S16 | gentle-ai-worker (context backstop), test-first: migration `00013`, `CanvasStore` create/edit text, load with size | done | `399a822` |
 | T3 | S5-S10, S12-S15, S17-S19 | gentle-ai-worker, test-first: object-mutation route with decoder registry, snapshot `size`, fake and PostgreSQL tests | done | `5799819` |
 | T4 | S1, S6, S7, S11, S20 | gentle-ai-worker (parallel with T2), test-first: `@fontsource/inter`, fixed text style in `CanvasSurface`, API client, editor text panel with lock, Vitest | done | `e7a905c`, `8f53e6a` |
-| T5 | S1, S4-S9, S11 | Playwright end-to-end over the real server | pending | |
-| T6 | all | docs (`docs/stack.md`), review assess, per-S verdicts | pending | |
+| T5 | S1, S4-S9, S11 | gentle-ai-worker: Playwright end-to-end over the real server | done | `627d30b` |
+| T6 | all | docs (`docs/stack.md`), review assess, per-S verdicts | blocked: native review needs the user's decision (L6) | `b453a42` |
 
 ## Log
 
@@ -65,3 +65,4 @@ Issue: "Fuentes elegibles, color, fondo, peso, alineación alternativa y texto e
 - **L3 (T2, T4).** Parallel workers. T2: migration 00013 also adds `set_text` to `canvas_outbox_kind_check`; Down refuses while `set_text` records exist and resets sizes to 48 on re-apply. The parent fixed the raw text seed in `cmd/server/main_test.go`. T4: `@fontsource/inter` 5.3.0, weight 700, imported by `CanvasSurface`; dist carries `inter-*-700-normal-*.woff2` and no googleapis URL. The white-space set mirrors Go `unicode.IsSpace` (U+0085 is space, U+FEFF is not). The overlay does not render `CanvasSurface` yet (US-021), so it gets the font when it does. Vitest 615 passed; lint, prettier, tsc and build clean.
 - **L4 (T3).** Route checks in order: authenticate, edit permission, decode, `canvas.Validate` (400), lock session ID format, `GuardMutation`, `Directory.Use`, `ApplyLocked`. A `set_text` retry needs the lease again (the gate checks it before the store replays). The span `route` attribute is cut to 64 bytes by TE-015. Full `go test ./... -count=1` exit 0.
 - **L5 (delivery strategy).** The branch passed the ~400-line slice (3924 authored lines in 5 commits, mostly tests). Delivery is one PR for #21 reviewed commit by commit; each commit is one work unit. Push and PR stay the user's decision.
+- **L6 (T5, T6).** E2E `canvas-text.auth.mjs` passed on chrome-current, chrome-previous, edge-current and edge-previous, online and offline. Docs in `docs/stack.md` (`b453a42`); `scripts/check-control-contract.sh` OK. Review assess: native risk high, review due. START on the whole branch (40c9505..b453a42, 4464 lines) stopped with `lens_context_budget_exceeded`: no authority was created. Reviewing smaller candidates needs one detached worktree per commit (for example 399a822 migration and store, 5799819 route), which is a decision for the user. Per-S verdicts: S1-S10, S12-S15, S19, S20 PASS by the tests in T1-T5; S11 PASS on the editor side, the OBS side waits for US-021 (the overlay does not render `CanvasSurface` yet); S16-S18 deferred (own parts shown).
