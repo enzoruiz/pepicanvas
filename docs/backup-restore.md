@@ -49,6 +49,8 @@ Todas las variables son de entorno. `PEPICANVAS_BACKUP_KEY`, las contraseñas de
 | `PEPICANVAS_RESTORE_S3_SECURE` | `restore` | `true` (por defecto) o `false`. |
 | `PEPICANVAS_EVIDENCE_DIR` | `restore` (obligatoria), `prune` (opcional) | Raíz de evidencia de TE-015 donde se registra el ejercicio; con `prune`, raíz de la que se borra la evidencia vencida. |
 
+La guarda de aislamiento compara texto: el host, el puerto y el nombre de la base de las dos URL, y el endpoint y el bucket de S3. No resuelve nombres, así que `localhost` y `127.0.0.1` cuentan como servidores distintos, y no actúa si las variables de origen no están definidas en el entorno de la restauración. La protección de fondo es la comprobación de destino limpio (`target_not_clean`), que se niega a escribir en una base o un bucket que ya tienen contenido.
+
 | Flag | Subcomandos | Uso |
 |---|---|---|
 | `-manifest`, `-gomod`, `-lock` | `create`, `restore` (obligatorios) | Manifiesto de release, `go.mod` y `package-lock.json` de los que se leen los pines (CTRL-VERS-01). |

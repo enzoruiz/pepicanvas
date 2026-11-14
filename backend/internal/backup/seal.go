@@ -58,6 +58,10 @@ func (Key) String() string { return "[REDACTED]" }
 // GoString never prints the key.
 func (Key) GoString() string { return "backup.Key([REDACTED])" }
 
+// Format never prints the key, whatever the verb, so %d or %x cannot reveal
+// its bytes either.
+func (Key) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[REDACTED]") }
+
 func (k Key) aead() cipher.AEAD {
 	block, err := aes.NewCipher(k.raw[:])
 	if err != nil {

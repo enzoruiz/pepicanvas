@@ -107,6 +107,12 @@ type Repository struct {
 	key  Key
 }
 
+// Format never prints the key: fmt does not call methods of unexported
+// fields, so without it %v of a Repository would print the raw key bytes.
+func (r Repository) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(f, "backup.Repository{root: %q, key: [REDACTED]}", r.root)
+}
+
 // OpenRepository creates root with mode 0700 when missing and refuses one that
 // grants group or other permissions.
 func OpenRepository(root string, key Key) (*Repository, error) {
@@ -422,7 +428,9 @@ func (v *verifiedReader) Read(p []byte) (int, error) {
 	v.hash.Write(p[:n])
 	v.bytes += int64(n)
 	if v.bytes > v.want.Bytes {
-		return n, ErrCorrupt
+		// Never hand out bytes past the declared size.
+		allowed := max(v.want.Bytes-(v.bytes-int64(n)), 0)
+		return int(min(int64(n), allowed)), ErrCorrupt
 	}
 	if errors.Is(err, io.EOF) && (v.bytes != v.want.Bytes || hex.EncodeToString(v.hash.Sum(nil)) != v.want.SHA256) {
 		return n, ErrCorrupt

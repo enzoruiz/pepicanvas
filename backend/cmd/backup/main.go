@@ -147,13 +147,21 @@ func (c *command) require(names ...string) (map[string]string, string) {
 	return values, ""
 }
 
-// secret records a secret value, and the password of a URL, for redaction.
+// secret records a secret value, and the passwords of a URL (in its userinfo
+// or its password query parameter), for redaction.
 func (c *command) secret(value string) {
 	c.secrets = append(c.secrets, value)
-	if parsed, err := url.Parse(value); err == nil && parsed.User != nil {
-		if password, ok := parsed.User.Password(); ok {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return
+	}
+	if parsed.User != nil {
+		if password, ok := parsed.User.Password(); ok && password != "" {
 			c.secrets = append(c.secrets, password)
 		}
+	}
+	if password := parsed.Query().Get("password"); password != "" {
+		c.secrets = append(c.secrets, password)
 	}
 }
 
