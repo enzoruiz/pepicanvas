@@ -136,17 +136,17 @@ func runInProcess(t *testing.T, env map[string]string) *inProcess {
 	for time.Now().Before(deadline) {
 		for _, line := range strings.Split(logs.String(), "\n") {
 			var record map[string]any
-			if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == "listening" {
+			if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == "ready" {
 				return &inProcess{addr: record["addr"].(string), logs: logs, stop: stop}
 			}
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("run returned before listening: %v\n%s", err, logs)
+			t.Fatalf("run returned before ready: %v\n%s", err, logs)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Fatalf("run did not listen\n%s", logs)
+	t.Fatalf("run did not get ready\n%s", logs)
 	return nil
 }
 

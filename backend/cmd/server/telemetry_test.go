@@ -50,8 +50,10 @@ func TestTracerFromEnvDisablesExportWithoutATraceFile(t *testing.T) {
 	if err != nil || tracer != nil {
 		t.Fatalf("tracerFromEnv = %v, %v; want no tracer and no error", tracer, err)
 	}
-	stop()
-	stop()
+	if err := stop(context.Background()); err != nil {
+		t.Fatalf("stop = %v", err)
+	}
+	_ = stop(context.Background())
 	if logs.String() != "" {
 		t.Fatalf("logs = %s, want none", logs)
 	}
@@ -68,8 +70,10 @@ func TestTracerFromEnvExportsToAnOwnerOnlyFile(t *testing.T) {
 	}
 	_, span := telemetry.Start(telemetry.WithTracer(context.Background(), tracer), telemetry.SpanHTTPRequest)
 	span.End(nil)
-	stop()
-	stop()
+	if err := stop(context.Background()); err != nil {
+		t.Fatalf("stop = %v", err)
+	}
+	_ = stop(context.Background())
 
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -136,6 +140,7 @@ func TestRunChecksTheTraceFileBeforeOpeningPostgres(t *testing.T) {
 	base := map[string]string{
 		"PEPICANVAS_DATABASE_URL":   "postgres://pepicanvas:hunter2-decoy@127.0.0.1:1/pepicanvas",
 		"PEPICANVAS_ALLOWED_ORIGIN": testOrigin,
+		"PEPICANVAS_LISTEN_ADDR":    "127.0.0.1:0",
 	}
 	with := func(path string) map[string]string {
 		env := map[string]string{"PEPICANVAS_TRACE_FILE": path}
@@ -371,9 +376,13 @@ func TestStopTracerWarnsWithCountersAndAFixedReason(t *testing.T) {
 				<-blocking.called
 			}
 			closer := &failingCloser{}
-			stop := stopTracer(tracer, closer, logger, 50*time.Millisecond)
-			stop()
-			stop()
+			stop := stopTracer(tracer, closer, logger)
+			stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			first, second := stop(stopCtx), stop(stopCtx)
+			if first == nil || first.Error() != c.reason || second != first {
+				t.Fatalf("stop = %v, then %v; want %q both times", first, second, c.reason)
+			}
 
 			if closer.calls != 1 {
 				t.Fatalf("span file closed %d times, want once", closer.calls)
