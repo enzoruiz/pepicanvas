@@ -20,7 +20,7 @@ Stage 7; no new dependencies (pg_dump/pg_restore as external binaries, assets co
 ## Tasks
 
 - [x] T1 S1,S7,S8 — `internal/backup`: encrypted stream format (AES-256-GCM, stdlib) and filesystem backup set (set manifest written last, verify, prune keeping the latest valid set). Route: inline. Commit: 44a89a2 (1296 lines: over the ~400-line slice; later tasks commit in smaller slices)
-- [ ] T2 S2,S4,S6,S11 — adapters: `platform/pgtools` (exec pg_dump/pg_restore, pinned version check, password only via env) and PostgreSQL snapshot, fingerprints, ready-asset list, clean-target and integrity queries; docker-backed test tools. Route: inline. Commit: —
+- [x] T2 S2,S4,S6,S11 — adapters: `platform/pgtools` (exec pg_dump/pg_restore, pinned version check, password only via env) and PostgreSQL snapshot, fingerprints, ready-asset list, clean-target and integrity queries; docker-backed test tools. Route: inline. Commit: 7545feb, 3a9a971 (`Tools` fields are `DumpPath`/`RestorePath`: Go forbids a field and method both named `Dump`/`Restore`)
 - [ ] T3 S2-S9 — `backup.Create` and `backup.Restore`: joint snapshot, asset copy with minio-go, isolated restore, integrity, TE-013 reconciler, RPO/RTO, evidence manifest; failures are INCONCLUSIVE and isolated. Two-tenant integration test. Route: inline. Commit: —
 - [ ] T4 S1,S3,S10 — `cmd/backup` CLI, procedure doc (RPO/RTO, encryption, access, retention, recovery order), stack.md bullet and test row, retroactive CTRL-RESTORE-01 proof. Route: inline. Commit: —
 
