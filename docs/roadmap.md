@@ -49,8 +49,18 @@ Estas restricciones no figuran en las «Dependencias exactas» de los issues, pe
 - **TE-006 después de US-001.** US-001 agrega `golang.org/x/crypto` y TE-006 agrega el cliente S3. Se separan para que una etapa no tenga dos issues que agreguen dependencias a `go.mod`.
 - **TE-014 después de US-001.** El token CSRF va ligado a la sesión, y las sesiones las crea US-001.
 
+## Dependencias por etapa
+
+Esta tabla nombra el único issue de cada etapa que puede agregar dependencias a `backend/go.mod` o a `frontend/package.json` (regla 1). Los demás issues de la etapa usan la biblioteca estándar y las dependencias que ya están en `main`.
+
+| Etapa | Issue que agrega dependencias | Archivo | Motivo |
+|---|---|---|---|
+| 7 | US-008 (#21) | `frontend/package.json` | La fuente Inter se entrega incluida, sin solicitudes a terceros. |
+
+En la etapa 7, US-010 (#23), US-012 (#25), TE-016 (#44) y TE-017 (#45) no agregan dependencias. TE-016 usa la biblioteca estándar para señales, preparación y cierre. TE-017 invoca `pg_dump` y `pg_restore` como binarios externos y copia los assets con `minio-go`.
+
 ## Reglas
 
-1. Dentro de una etapa, solo un issue agrega dependencias a `backend/go.mod` o a `frontend/package.json`.
+1. Dentro de una etapa, solo un issue agrega dependencias a `backend/go.mod` o a `frontend/package.json`. Ese issue figura en «Dependencias por etapa» antes de empezar la etapa, y cambiarlo actualiza esa tabla en el mismo cambio.
 2. Al empezar un issue, revisá sus líneas de controles según las reglas 6 a 8 de `docs/stack.md`: un control cuyo propietario ya cerró se demuestra completo; si el propietario sigue abierto, se declara `Diferido a`.
-3. Si un issue cambia de etapa, actualizá esta tabla en el mismo cambio que lo justifica y cambiá su label `etapa:NN`.
+3. Si un issue cambia de etapa, actualizá la tabla de «Etapas» en el mismo cambio que lo justifica y cambiá su label `etapa:NN`.
