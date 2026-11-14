@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +36,8 @@ const (
 )
 
 // canvases serves seeded canvases and the empty canvases activations created,
-// and applies dimension changes over them, retaining operations as the
-// PostgreSQL canvas store does.
+// and applies dimension changes, text creations, and text edits over them,
+// retaining operations as the PostgreSQL canvas store does.
 type canvases struct {
 	mu        sync.Mutex
 	byID      map[canvas.Key]canvas.Canvas
@@ -48,6 +49,8 @@ type canvases struct {
 	// each has the empty canvas invitationtest.CanvasID(tenantID).
 	invited *sync.Map
 	effects int
+	// created counts the objects created, naming each new object.
+	created int
 	// calls counts every Apply, including rejected ones.
 	calls int
 	// failNext, when set, fails the next Apply without an effect.
@@ -90,18 +93,41 @@ func (c *canvases) Apply(_ context.Context, key canvas.Key, operation canvas.Ope
 	if err != nil {
 		return canvas.Result{}, err
 	}
-	resize, ok := mutation.(canvas.SetDimensions)
-	if !ok {
+	var result canvas.Result
+	// Objects are copied, so a change never reaches a seeded canvas.
+	current.Objects = append([]canvas.Object(nil), current.Objects...)
+	switch m := mutation.(type) {
+	case canvas.SetDimensions:
+		current.Dimensions = m.Dimensions
+	case canvas.CreateObject:
+		c.created++
+		z := int64(1)
+		for _, o := range current.Objects {
+			z = max(z, o.Z+1)
+		}
+		id := fmt.Sprintf("obj-fake-%d", c.created)
+		current.Objects = append(current.Objects, canvas.Object{ID: id, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Z: z})
+		result.ObjectID, result.Z = id, z
+	case canvas.SetText:
+		i := slices.IndexFunc(current.Objects, func(o canvas.Object) bool { return o.ID == m.ObjectID })
+		if i < 0 {
+			return canvas.Result{}, canvas.ErrNotFound
+		}
+		if current.Objects[i].Kind != canvas.KindText {
+			return canvas.Result{}, fmt.Errorf("%w: only text objects have text", canvas.ErrInvalid)
+		}
+		current.Objects[i].Content, current.Objects[i].TextSize = m.Content, m.Size
+		result.ObjectID = m.ObjectID
+	default:
 		return canvas.Result{}, fmt.Errorf("fake canvases: unsupported mutation %T", mutation)
 	}
-	current.Dimensions = resize.Dimensions
 	current.Revision++
 	if c.applied == nil {
 		c.applied = map[canvas.Key]canvas.Canvas{}
 		c.operations = map[string]appliedOperation{}
 	}
 	c.applied[key] = current
-	result := canvas.Result{Revision: current.Revision}
+	result.Revision = current.Revision
 	c.operations[operation.ID] = appliedOperation{fingerprint: fingerprint, result: result, correlationID: operation.CorrelationID}
 	c.effects++
 	return result, nil
