@@ -51,6 +51,29 @@ func (e cannedVideoExecution) Run(command mediaexec.Command, stdout, _ io.Writer
 
 func (cannedVideoExecution) Close() mediaexec.Result { return mediaexec.SuccessfulResult() }
 
+// cannedAudioRunner answers like cannedVideoRunner for a one-second MP3 at
+// 48 kHz: its metadata and, from the sample probe, its decoded frame.
+type cannedAudioRunner struct{ ffprobe string }
+
+func (r cannedAudioRunner) Begin(context.Context, media.Limits) (mediaexec.Execution, mediaexec.Result) {
+	return cannedAudioExecution(r), mediaexec.SuccessfulResult()
+}
+
+type cannedAudioExecution struct{ ffprobe string }
+
+func (e cannedAudioExecution) Run(command mediaexec.Command, stdout, _ io.Writer) mediaexec.Result {
+	switch {
+	case command.Path == e.ffprobe && slices.Contains(command.Args, "-show_frames"):
+		_, _ = io.WriteString(stdout, `{"frames":[{ "duration": 14112000, "nb_samples": 48000 }]}`)
+	case command.Path == e.ffprobe:
+		_, _ = io.WriteString(stdout, `{"format":{"format_name":"mp3","duration":"1"},`+
+			`"streams":[{"codec_type":"audio","codec_name":"mp3","sample_rate":"48000","time_base":"1/14112000","duration":"1"}]}`)
+	}
+	return mediaexec.SuccessfulResult()
+}
+
+func (cannedAudioExecution) Close() mediaexec.Result { return mediaexec.SuccessfulResult() }
+
 // writeTool writes an executable file named name that the canned runner
 // stands in for.
 func writeTool(t *testing.T, dir, name string) string {
@@ -72,6 +95,30 @@ func writeTool(t *testing.T, dir, name string) string {
 // neither the span file nor the logs hold a credential, a storage key, a
 // reference, a signed URL, or the inspection's temporary path.
 func TestMediaVideoUploadIsTracedAcrossEveryBoundary(t *testing.T) {
+	traceUploadAcrossEveryBoundary(t, traceCase{
+		contentType: "video/mp4", kind: "video", data: mp4Of,
+		runner: func(ffprobe string) mediaexec.Runner { return cannedVideoRunner{ffprobe: ffprobe} },
+	})
+}
+
+// US-014 S18 (CTRL-TRACE-01): a declared audio upload is traced the same
+// way, through its metadata and sample probes and its decode, to the
+// delivery of its audio control.
+func TestMediaAudioUploadIsTracedAcrossEveryBoundary(t *testing.T) {
+	traceUploadAcrossEveryBoundary(t, traceCase{
+		contentType: "audio/mpeg", kind: "audio", data: mp3Of,
+		runner: func(ffprobe string) mediaexec.Runner { return cannedAudioRunner{ffprobe: ffprobe} },
+	})
+}
+
+// traceCase is a declared upload whose canned inspection creates an object.
+type traceCase struct {
+	contentType, kind string
+	data              func(*testing.T, int) []byte
+	runner            func(ffprobe string) mediaexec.Runner
+}
+
+func traceUploadAcrossEveryBoundary(t *testing.T, c traceCase) {
 	m := newMediaEnv(t, httpapi.DefaultLimits)
 	spanFile := filepath.Join(t.TempDir(), "spans.jsonl")
 	exporter, err := telemetry.OpenFile(spanFile)
@@ -86,7 +133,7 @@ func TestMediaVideoUploadIsTracedAcrossEveryBoundary(t *testing.T) {
 	ffprobe := writeTool(t, tools, "ffprobe")
 	inspector, err := mediaexec.New(mediaexec.Config{
 		FFprobePath: ffprobe, FFmpegPath: writeTool(t, tools, "ffmpeg"), TempRoot: tempRoot, Limits: media.DefaultLimits(),
-	}, cannedVideoRunner{ffprobe: ffprobe})
+	}, c.runner(ffprobe))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +176,11 @@ func TestMediaVideoUploadIsTracedAcrossEveryBoundary(t *testing.T) {
 
 	upload := func(s streamer, op, ref string) (correlation.ID, uploadJSON) {
 		t.Helper()
-		answer := m.uploadAs(s.signedIn, s.path, op, ref, "video/mp4", mp4Of(t, 1024), func(r *http.Request) {
+		answer := m.uploadAs(s.signedIn, s.path, op, ref, c.contentType, c.data(t, 1024), func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer decoy-trace-secret-41aa")
 		})
 		up := strictBody[uploadJSON](t, answer, http.StatusCreated)
-		if up.Kind != "video" || up.ObjectID != up.AssetID {
+		if up.Kind != c.kind || up.ObjectID != up.AssetID {
 			t.Fatalf("upload = %+v", up)
 		}
 		id, err := correlation.Parse(answer.header.Get(httpx.CorrelationHeader))
