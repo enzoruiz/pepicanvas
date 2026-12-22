@@ -93,7 +93,8 @@ func TestInspectGivesOnlyVideoTheVideoBudget(t *testing.T) {
 		{name: "video over the limits keeps the general budget", metadata: largeVideo, input: mp4Header("mp42"), reject: media.RejectionDimensionsExceeded},
 		{name: "QuickTime keeps the general budget", metadata: videoProbeJSON(), input: mp4Header("qt  "), reject: media.RejectionUnsupportedKind},
 		{name: "image decode beyond the general budget", metadata: imageProbe(), input: []byte("x"), slowStage: "decode", took: slow, want: ErrorTimeout},
-		{name: "audio decode beyond the general budget", metadata: audioProbe(), input: []byte("x"), slowStage: "decode", took: slow, want: ErrorTimeout},
+		{name: "audio sample probe beyond the general budget", metadata: audioProbe(), input: mp3Head, slowStage: "frames", took: slow, want: ErrorTimeout},
+		{name: "audio decode beyond the general budget", metadata: audioProbe(), input: mp3Head, slowStage: "decode", took: slow, want: ErrorTimeout},
 		{name: "an execution that cannot extend keeps the general budget", metadata: videoProbeJSON(), input: mp4Header("mp42"), slowStage: "frames", took: slow, fixed: true, want: ErrorTimeout},
 	}
 	for _, tt := range tests {
@@ -107,7 +108,11 @@ func TestInspectGivesOnlyVideoTheVideoBudget(t *testing.T) {
 				switch {
 				case command.Path == config.FFprobePath && contains(command.Args, "-show_frames"):
 					stage = "frames"
-					_, _ = io.WriteString(stdout, videoFrames(10, 20, 2))
+					if contains(command.Args, "a:0") {
+						_, _ = io.WriteString(stdout, mp3Frames(48000))
+					} else {
+						_, _ = io.WriteString(stdout, videoFrames(10, 20, 2))
+					}
 				case command.Path == config.FFprobePath:
 					stage = "metadata"
 					_, _ = io.WriteString(stdout, tt.metadata)

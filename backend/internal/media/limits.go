@@ -41,7 +41,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		MaxImageBytes:          10_000_000,
 		MaxGIFBytes:            10_000_000,
-		MaxAudioBytes:          50 * mebibyte,
+		MaxAudioBytes:          15_000_000,
 		MaxVideoBytes:          100_000_000,
 		MaxVideoLongSide:       1920,
 		MaxVideoShortSide:      1080,
@@ -49,7 +49,7 @@ func DefaultLimits() Limits {
 		MaxImageWidth:          4096,
 		MaxImageHeight:         4096,
 		MaxGIFDuration:         120 * time.Second,
-		MaxAudioDuration:       600 * time.Second,
+		MaxAudioDuration:       60 * time.Second,
 		MaxVideoDuration:       60 * time.Second,
 		MaxGIFFrames:           3600,
 		MaxStreams:             8,

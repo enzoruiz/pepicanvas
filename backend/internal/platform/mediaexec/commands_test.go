@@ -23,13 +23,19 @@ func TestCommandSpecsUseExactShellFreeTokensAndPrivateEnvironment(t *testing.T) 
 			name: "metadata probe",
 			got:  metadataCommand(config, dir, input),
 			path: config.FFprobePath,
-			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio:stream_tags=rotate:stream_side_data=side_data_type,rotation", "-of", "json", input},
+			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,sample_rate,time_base:stream_tags=rotate:stream_side_data=side_data_type,rotation", "-of", "json", input},
 		},
 		{
 			name: "GIF and video frame probe",
 			got:  frameCommand(config, dir, input),
 			path: config.FFprobePath,
 			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_frames", "-show_entries", "frame=width,height:frame_side_data=", "-of", "json", input},
+		},
+		{
+			name: "audio sample probe",
+			got:  sampleCommand(config, dir, input),
+			path: config.FFprobePath,
+			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-select_streams", "a:0", "-show_frames", "-show_entries", "frame=duration,nb_samples:frame_side_data=", "-of", "json=c=1", input},
 		},
 		{
 			name: "complete decode",

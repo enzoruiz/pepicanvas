@@ -13,8 +13,9 @@ func metadataCommand(config Config, dir, input string) Command {
 		"-hide_banner", "-v", "error", "-nostdin",
 		"-protocol_whitelist", "file",
 		// The sample aspect ratio, rotate tag and display matrix tell
-		// whether a video displays as its decoded frames.
-		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio:stream_tags=rotate:stream_side_data=side_data_type,rotation",
+		// whether a video displays as its decoded frames; the sample rate
+		// and time base give an audio stream's samples their duration.
+		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,sample_rate,time_base:stream_tags=rotate:stream_side_data=side_data_type,rotation",
 		"-of", "json", input,
 	)
 }
@@ -28,6 +29,18 @@ func frameCommand(config Config, dir, input string) Command {
 		// message; the empty selection drops every entry of it.
 		"-show_entries", "frame=width,height:frame_side_data=",
 		"-of", "json", input,
+	)
+}
+
+// sampleCommand decodes every audio frame and lists its duration and samples,
+// one compact JSON line per frame.
+func sampleCommand(config Config, dir, input string) Command {
+	return command(config.FFprobePath, dir,
+		"-hide_banner", "-v", "error", "-nostdin",
+		"-protocol_whitelist", "file",
+		"-select_streams", "a:0", "-show_frames",
+		"-show_entries", "frame=duration,nb_samples:frame_side_data=",
+		"-of", "json=c=1", input,
 	)
 }
 

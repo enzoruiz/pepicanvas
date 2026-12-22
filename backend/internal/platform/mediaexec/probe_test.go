@@ -36,10 +36,6 @@ func TestNormalizeProbeAcceptsApprovedMatrix(t *testing.T) {
 		{name: "WAV PCM signed 32-bit little-endian", format: "wav", streams: audio("pcm_s32le", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_s32le", duration: 2500 * time.Millisecond},
 		{name: "WAV PCM float 32-bit little-endian", format: "wav", streams: audio("pcm_f32le", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_f32le", duration: 2500 * time.Millisecond},
 		{name: "WAV PCM float 64-bit little-endian", format: "wav", streams: audio("pcm_f64le", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_f64le", duration: 2500 * time.Millisecond},
-		{name: "FLAC", format: "flac", streams: audio("flac", "2.5"), kind: media.KindAudio, container: containerFLAC, audioCodec: "flac", duration: 2500 * time.Millisecond},
-		{name: "Ogg Vorbis", format: "ogg", streams: audio("vorbis", "2.5"), kind: media.KindAudio, container: containerOgg, audioCodec: "vorbis", duration: 2500 * time.Millisecond},
-		{name: "Ogg Opus", format: "ogg", streams: audio("opus", "2.5"), kind: media.KindAudio, container: containerOgg, audioCodec: "opus", duration: 2500 * time.Millisecond},
-		{name: "M4A AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: audio("aac", "2.5"), kind: media.KindAudio, container: containerISOBaseMedia, audioCodec: "aac", duration: 2500 * time.Millisecond},
 		{name: "MP4 H.264", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4Video(1920, 1080, "2.5", "75"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", duration: 2500 * time.Millisecond},
 		{name: "MP4 H.264 AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4Video(1920, 1080, "2.5", "75") + "," + audio("aac", "2.5"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", audioCodec: "aac", duration: 2500 * time.Millisecond},
 	}
@@ -174,6 +170,12 @@ func TestNormalizeProbeRejectsDisallowedAndContradictoryStreams(t *testing.T) {
 	}{
 		{name: "unknown container", format: "avi", streams: video("h264", 1, 1, "1")},
 		{name: "unknown codec", format: "mp3", streams: audio("ac3", "1")},
+		// US-014: audio is MP3 or WAV only.
+		{name: "FLAC", format: "flac", streams: audio("flac", "1")},
+		{name: "Ogg Vorbis", format: "ogg", streams: audio("vorbis", "1")},
+		{name: "Ogg Opus", format: "ogg", streams: audio("opus", "1")},
+		{name: "M4A AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: audio("aac", "1")},
+		{name: "MP2 in the MPEG audio demuxer", format: "mp3", streams: audio("mp2", "1")},
 		{name: "JPEG codec mismatch", format: "jpeg_pipe", streams: video("png", 1, 1, "")},
 		{name: "WAV non-PCM", format: "wav", streams: audio("aac", "1")},
 		{name: "WAV fake PCM prefix codec", format: "wav", streams: audio("pcm_not_a_codec", "1")},
@@ -231,6 +233,12 @@ func TestNormalizeProbeRejectsMalformedOrMissingMetadata(t *testing.T) {
 		{name: "negative height", input: probe("png_pipe", video("png", 1, -1, ""), ""), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "missing duration", input: probe("mp3", audio("mp3", ""), ""), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "image stream has duration", input: probe("png_pipe", video("png", 1, 1, "1"), ""), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio without a sample rate", input: probe("mp3", `{"codec_type":"audio","codec_name":"mp3","time_base":"1/14112000","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio with a zero sample rate", input: probe("mp3", `{"codec_type":"audio","codec_name":"mp3","sample_rate":"0","time_base":"1/14112000","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio with a malformed sample rate", input: probe("wav", `{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"48k","time_base":"1/48000","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio without a time base", input: probe("mp3", `{"codec_type":"audio","codec_name":"mp3","sample_rate":"48000","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio with a zero time base", input: probe("mp3", `{"codec_type":"audio","codec_name":"mp3","sample_rate":"48000","time_base":"0/1","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "audio with a malformed time base", input: probe("wav", `{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"48000","time_base":"1:48000","duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "audio stream has dimensions", input: probe("mp3", `{"codec_type":"audio","codec_name":"mp3","width":1,"height":1,"duration":"1"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "missing GIF frame count", input: probe("gif", video("gif", 1, 1, "1"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "zero GIF frame count", input: probe("gif", `{"codec_type":"video","codec_name":"gif","width":1,"height":1,"duration":"1","nb_frames":"0"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
@@ -403,7 +411,7 @@ func audio(codec, duration string) string {
 	if duration != "" {
 		field = fmt.Sprintf(`,"duration":%q`, duration)
 	}
-	return fmt.Sprintf(`{"codec_type":"audio","codec_name":%q%s}`, codec, field)
+	return fmt.Sprintf(`{"codec_type":"audio","codec_name":%q,"sample_rate":"48000","time_base":"1/48000"%s}`, codec, field)
 }
 
 func audioRawDuration(codec, duration string) string {
@@ -411,7 +419,7 @@ func audioRawDuration(codec, duration string) string {
 	if duration != "" {
 		field = `,"duration":` + duration
 	}
-	return fmt.Sprintf(`{"codec_type":"audio","codec_name":%q%s}`, codec, field)
+	return fmt.Sprintf(`{"codec_type":"audio","codec_name":%q,"sample_rate":"48000","time_base":"1/48000"%s}`, codec, field)
 }
 
 func assertAdapterError(t *testing.T, err error, code ErrorCode) {
@@ -502,6 +510,37 @@ func TestNormalizeProbeRejectsRotatedOrAnamorphicVideo(t *testing.T) {
 			}
 			if inspection.Kind != media.KindVideo || inspection.Dimensions != (media.Dimensions{Width: 1920, Height: 1080}) {
 				t.Fatalf("inspection = %#v, want a 1920x1080 video", inspection)
+			}
+		})
+	}
+}
+
+// TestNormalizeProbeKeepsTheDeclaredAudioRateAndTimeBase pins the declared
+// audio properties the sample probe checks every decoded frame against.
+func TestNormalizeProbeKeepsTheDeclaredAudioRateAndTimeBase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		format  string
+		stream  string
+		rate    int64
+		tbNum   int64
+		tbDen   int64
+		trimmed bool
+	}{
+		{name: "MP3", format: "mp3", stream: `{"codec_type":"audio","codec_name":"mp3","sample_rate":"44100","time_base":"1/14112000","duration":"1"}`, rate: 44100, tbNum: 1, tbDen: 14112000, trimmed: true},
+		{name: "WAV", format: "wav", stream: `{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"48000","time_base":"1/48000","duration":"1"}`, rate: 48000, tbNum: 1, tbDen: 48000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, normalized, err := NormalizeProbe(probe(tt.format, tt.stream, "1"), 1, maxProbeBytes)
+			if err != nil {
+				t.Fatalf("NormalizeProbe() error = %v, want nil", err)
+			}
+			if normalized.sampleRate != tt.rate || normalized.timeBase != [2]int64{tt.tbNum, tt.tbDen} || normalized.gapless() != tt.trimmed {
+				t.Fatalf("normalized = %#v, want rate %d, time base %d/%d, gapless %t", normalized, tt.rate, tt.tbNum, tt.tbDen, tt.trimmed)
 			}
 		})
 	}

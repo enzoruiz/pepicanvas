@@ -102,11 +102,44 @@ Stage 8 of docs/roadmap.md. Branch `feat/us-014-audio-upload` from origin/main 8
 
 - S2 Roadmap rule 2 / docs/stack.md rules 6-8 (parent): controls whose owner already closed (CTRL-RESTORE-01 TE-017, CTRL-READY-01 / CTRL-SHUTDOWN-01 TE-016, and every other owner already merged) must be demonstrated complete, not deferred; only controls whose owner is still open (e.g. US-021 for OBS) may be `Diferido a`.
 - S3 Constraints (parent): no new dependencies in backend/go.mod or frontend/package.json (stage 8 declares none).
+- S4 Formats and limits (from S1): "MP3 y WAV." / "Máximo inclusivo 15 000 000 bytes y 60,000 segundos."
+- S5 Boundaries (from S1): "Archivos válidos exactamente en ambos límites se aceptan." / "Exceder un byte o 0,001 segundos se rechaza."
+- S6 Real content and specific rejection (from S1): "Se inspecciona contenido real" / "Se rechaza con una razón segura específica cualquier tipo real distinto, fallo de decodificación completa, duración que no pueda establecerse o contradicción entre propiedades declaradas y decodificadas que impida establecer formato o duración compatibles."
+- S7 Failure leaves nothing (from S1): "Fallo o cancelación libera reserva y no deja archivo u objeto recuperable." / "Ningún fallo deja contenido recuperable."
+- S8 Editor-only control (from S1): "el objeto de control persiste solo en editor." / "Una carga exitosa crea un control persistente reutilizable en editor y ningún elemento visual en OBS." / "OBS no muestra representación visual."
+- S9 Reload and reconnection (from S1): "Recarga o reconexión conserva el objeto pero no inicia sonido."
+- S10 Access (from S1): "Solo actores autorizados cargan u obtienen el archivo; referencias cruzadas se rechazan." / "No se exponen archivos, metadatos, tokens ni URLs de audio mediante errores, a terceros ni en registros accesibles."
+- S11 Definition of Done (from S1): "Formatos, límites, inspección, corrupción, cancelación, reconexión y dos tenants tienen pruebas."
+- S12 CTRL-CONS-01 (owner TE-012 closed: full), S1 line verbatim.
+- S13 CTRL-S3-01 (owner TE-013 closed: full), S1 line verbatim.
+- S14 CTRL-IDEM-01 (owner TE-007 closed: full), S1 line verbatim.
+- S15 CTRL-WEB-01 (owner TE-014 closed: full), S1 line verbatim.
+- S16 CTRL-RATE-01 (owner TE-014 closed: full), S1 line verbatim.
+- S17 CTRL-MEDIA-01 (owner TE-005 closed: full), S1 line verbatim.
+- S18 CTRL-TRACE-01 (owner TE-015 closed: full), S1 line verbatim.
+- S19 CTRL-RESTORE-01 (owner TE-017 closed: full, per S2), S1 line verbatim.
+
+Out of scope (S1): "Mezcla, volumen por objeto, forma de onda y visualización en OBS." Synchronized playback belongs to US-013/US-015; OBS overlay access with its credential to US-021.
+
+## Design
+
+- Limits: `MaxAudioBytes` 15 000 000, `MaxAudioDuration` 60 s. Only MP3 (`mp3` demuxer, `mp3` codec) and WAV (`wav` demuxer, PCM codecs) are audio; FLAC, Ogg and M4A become `unsupported_kind`. The staged bytes must also sniff as the content route will serve them (`media.SniffAudio`: an `ID3` tag or an MPEG Layer III frame header for MP3, `RIFF....WAVE` for WAV), else `unsupported_kind`.
+- Duration from the decoded content: the probe reads the stream `sample_rate` and `time_base`; an audio sample probe (`ffprobe -show_frames`, `frame=duration,nb_samples`) decodes every frame; each frame's duration must be its samples at the declared rate, and the decoded duration is the sum of samples over the rate. The declared (container) duration may exceed it by at most the MP3 gapless trim the LAME tag can declare (4095 + 4095 samples; none for WAV), with 1 ms slack either way; otherwise `invalid_metadata` (truncated MP3, lying Xing header). The limits apply to the decoded duration, so an MP3 encoded at exactly 60.000 s is accepted although ffprobe declares 60.024 s. A declared duration whose lower bound already exceeds the limit is rejected before decoding. A sample probe that overflows the output budget lists more frames than any audio within the limits has: `invalid_metadata`. Then the full decode with the stderr rule.
+- Object: a non-replacing audio upload completes with `Complete.Object` and no size; `MediaStore` creates a `canvas.KindAudio` object (ID = asset ID, content = reference) at a fixed 1x1 transform at the origin, on top, with its `create_object` outbox record. The surface never draws it; playback is not stored (resync already reports audio stopped).
+- HTTP: upload accepts declared `audio/mpeg` and `audio/wav`; another `audio/*` -> `422 unsupported_kind`, a declared audio above 15 000 000 bytes -> `422 input_too_large`, both before reserving. The content route serves ready audio whose bytes sniff as MP3 or WAV, full body.
+- UI: MediaPanel declares `audio/mpeg` and `audio/wav` (WAV aliases `audio/x-wav`, `audio/wave`, `audio/vnd.wave` normalized), refuses other `audio/*` as `unsupported_kind`, explains audio limits. `CanvasSurface` renders no element for audio (editor and OBS alike); the editor lists each audio object as a control with a native `<audio controls preload="none">` that never autoplays.
 
 ## Tasks
 
 - [ ] T1 S1-S3 — decompose S1 into T2..Tn in this document (each with linked S#, quoting S1 verbatim), then implement them test-first with work-unit commits. Route: worker. Commit:
+- [x] T2 S4-S6, S11, S17 — inspection: audio limits, MP3/WAV only, staged sniff, decoded-duration sample probe, contradiction rule, real-tool samples (valid at both limits, over by one byte / 1 ms, other formats, truncated, corrupt, lying header, slow) under a delegated cgroup. Route: worker, test-first. Commit:
+- [ ] T3 S7-S9, S12-S14 — audio `Complete.Object`, `canvas.KindAudio` object in `MediaStore`, outbox, replay, reconciliation. Route: worker, test-first. Commit:
+- [ ] T4 S6, S7, S10, S14-S16, S18 — upload content types and declared limit, content route for audio, two tenants, CSRF/Origin, rate, trace. Route: worker, test-first. Commit:
+- [ ] T5 S8, S9, S11 — MediaPanel audio types and reasons, CanvasSurface draws no audio, editor audio controls. Route: worker, test-first. Commit:
+- [ ] T6 S19 — cmd/backup restore E2E with a ready audio asset and its object restored byte for byte. Route: worker, test-first. Commit:
+- [ ] T7 S11-S19 — docs/stack.md US-014 bullet and the content-route sentence, focused checks. Route: worker. Commit:
 
 ## Log
 
 - L1 (user, verbatim): "empieza con la etapa 8, ya sabes, tu eres el orquestador y encargate de delegar subagentes y luego te informen su avance, te autorizo a que puedas mergear, dale con todo"
+- L2 (T2 evidence, worker): RED unit (stubs for `SniffAudio`, `sampleCommand`, `gapless`): `TestDefaultLimitsMatchApprovedMVPMatrix` "audio/video byte limits = 52428800/100000000, want 15000000/100000000"; `TestSniffAudioNamesOnlyMP3AndWAV` 6 rows `= "", want "audio/mpeg"|"audio/wav"`; mediaexec 49 failing cases, e.g. `TestNormalizeProbeRejectsDisallowedAndContradictoryStreams/FLAC` "error = nil, want unsupported_media", `.../audio_without_a_sample_rate` "want invalid_probe", `TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits/MP3_decoding_to_exactly_60.000_s` "media duration exceeds the allowed limit", `/truncated_MP3_decodes_shorter_than_declared` "rejection code = duration_exceeded, want invalid_metadata", `/WAV_probe_over_MP3_bytes` "error = <nil>, want unsupported_kind". RED real tools (new `TestRealToolsAudioLimits` against a `git archive HEAD` copy): 12 failures, e.g. 15 000 001-byte MP3, 60.001 s MP3/WAV, FLAC, Ogg, M4A, leading junk, truncated MP3 and lying Xing header all accepted (`error = <nil>`), at-limit MP3 reported 60.024 s. GREEN: `PEPICANVAS_REQUIRE_POSTGRES=1 go test -race -count=1 -timeout 20m ./internal/media/ ./internal/platform/mediaexec/` ok; real tools under a delegated cgroup (`systemd-run --user --scope -p Delegate=yes` + helper that moves the shell to a leaf and enables `cpu memory pids` on a sibling root, compiled `mediaexec.test` run from its package dir): `TestRealToolsAudioLimits` 22/22, `TestRealToolsAudioInspectionThatRunsOutOfTimeLeavesNothing` (timeout, no staging, no owned cgroup), `TestPinnedRealMediaFixtures` (FLAC/Ogg/M4A fixtures now `unsupported_kind`), image/video real-tool tests and `TestCgroupRunnerIntegration` PASS. Measured: an LAME MP3 of exactly 60.000 s declares 60.024 s and decodes 2 880 000 samples; a truncated Xing MP3 decodes with exit 0 and no stderr, so only the decoded samples reveal it. An MP3 with cover art (attached picture = video stream) stays `unsupported_kind` (TE-005 behaviour, pinned by a real sample; see open question).

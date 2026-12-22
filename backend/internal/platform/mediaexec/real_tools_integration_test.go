@@ -511,14 +511,7 @@ func expectedMediaType(fixture fixtureManifestEntry) string {
 		return "audio/mpeg"
 	case containerWAV:
 		return "audio/wav"
-	case containerFLAC:
-		return "audio/flac"
-	case containerOgg:
-		return "audio/ogg"
 	case containerISOBaseMedia:
-		if fixture.Kind == media.KindAudio {
-			return "audio/mp4"
-		}
 		return "video/mp4"
 	}
 	return ""
