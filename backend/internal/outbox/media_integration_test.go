@@ -185,12 +185,54 @@ func TestMediaCommandFailedBeforeCommitNeverReachesTheHub(t *testing.T) {
 	}
 }
 
-// US-011 S12 (CTRL-CONS-01): an image upload's completion commits the asset,
-// its image object, and both outbox records in one transaction. Committed
-// before a crash and before any publication, it reaches the hub exactly once
-// after the restart, as one create_object event for the asset's object and
-// one usage event.
+// US-011 S12, US-012 S8, S12 (CTRL-CONS-01): an image or video upload's
+// completion commits the asset, its object, and both outbox records in one
+// transaction. Committed before a crash and before any publication, it
+// reaches the hub exactly once after the restart, as one create_object event
+// for the asset's object, of the asset's kind, and one usage event.
 func TestImageObjectCommittedBeforeACrashIsDeliveredOnceAfterRestart(t *testing.T) {
+	for _, tc := range objectCases {
+		t.Run(tc.name, func(t *testing.T) { objectCommittedBeforeACrashIsDeliveredOnce(t, tc) })
+	}
+}
+
+// objectCase is the object an upload's completion creates.
+type objectCase struct {
+	name          string
+	kind          media.Kind
+	width, height int
+	want          canvas.CreateObject
+}
+
+var objectCases = []objectCase{
+	{
+		name: "GIF", kind: media.KindGIF, width: 300, height: 200,
+		want: canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: canvas.Transform{X: 810, Y: 440, Width: 300, Height: 200}},
+	},
+	{
+		name: "portrait video", kind: media.KindVideo, width: 1080, height: 1920,
+		want: canvas.CreateObject{Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}},
+	},
+}
+
+// createdObject decodes the create_object mutation of a hub event.
+func createdObject(t *testing.T, event realtime.Event) canvas.Mutation {
+	t.Helper()
+	var payload struct {
+		Kind     string          `json:"kind"`
+		Mutation json.RawMessage `json:"mutation"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		t.Fatalf("object event payload %s: %v", event.Payload, err)
+	}
+	mutation, err := outbox.DecodeMutation(payload.Kind, payload.Mutation)
+	if err != nil {
+		t.Fatalf("object event mutation %s %s: %v", payload.Kind, payload.Mutation, err)
+	}
+	return mutation
+}
+
+func objectCommittedBeforeACrashIsDeliveredOnce(t *testing.T, tc objectCase) {
 	server := pgtest.Start(t)
 	ctx := context.Background()
 	key := canvasA
@@ -207,7 +249,7 @@ func TestImageObjectCommittedBeforeACrashIsDeliveredOnceAfterRestart(t *testing.
 	}
 	reserved := mustApplyMedia(t, mediaStore, key, media.Operation{ID: "upload-1/reserve", CorrelationID: "corr-upload"}, media.Reserve{DeclaredBytes: 4000})
 	completed := mustApplyMedia(t, mediaStore, key, media.Operation{ID: "upload-1/complete", CorrelationID: "corr-upload"},
-		media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindGIF, Object: true, ObjectWidth: 300, ObjectHeight: 200})
+		media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: tc.kind, Object: true, ObjectWidth: tc.width, ObjectHeight: tc.height})
 	if completed.ObjectID != reserved.AssetID {
 		t.Fatalf("Complete = %+v, want the asset's object", completed)
 	}
@@ -236,6 +278,9 @@ func TestImageObjectCommittedBeforeACrashIsDeliveredOnceAfterRestart(t *testing.
 	if event := canvasEvents[0]; event.ObjectID != reserved.AssetID || event.CorrelationID != "corr-upload" {
 		t.Fatalf("object event = %+v, want object %s with the upload's correlation", event, reserved.AssetID)
 	}
+	if got := createdObject(t, canvasEvents[0]); got != tc.want {
+		t.Fatalf("object event mutation = %+v, want %+v", got, tc.want)
+	}
 	if len(usages) != 2 || usages[1] != committedUsage(2, completed.Usage) {
 		t.Fatalf("delivered usages = %+v, want the reservation and %+v", usages, completed.Usage)
 	}
@@ -243,15 +288,21 @@ func TestImageObjectCommittedBeforeACrashIsDeliveredOnceAfterRestart(t *testing.
 		t.Fatalf("hub saw %d commands, want each record exactly once", got)
 	}
 	loaded, err := canvases.Load(ctx, key)
-	if err != nil || loaded.Revision != 1 || len(loaded.Objects) != 1 || loaded.Objects[0].ID != reserved.AssetID {
-		t.Fatalf("canvas after restart = %+v, %v; want the one image object", loaded, err)
+	if err != nil || loaded.Revision != 1 || len(loaded.Objects) != 1 || loaded.Objects[0].ID != reserved.AssetID || loaded.Objects[0].Kind != tc.want.Kind {
+		t.Fatalf("canvas after restart = %+v, %v; want the one %s object", loaded, err, tc.want.Kind)
 	}
 }
 
-// US-011 S7, S12: an image completion that fails at COMMIT, after its object
-// and records were written, leaves no asset, object, revision, or record, and
-// the hub never confirms the object.
+// US-011 S7, S12, US-012 S7, S12: an image or video completion that fails
+// at COMMIT, after its object and records were written, leaves no asset,
+// object, revision, or record, and the hub never confirms the object.
 func TestImageObjectFailedAtCommitNeverReachesTheHub(t *testing.T) {
+	for _, kind := range []media.Kind{media.KindImage, media.KindVideo} {
+		t.Run(string(kind), func(t *testing.T) { objectFailedAtCommitNeverReachesTheHub(t, kind) })
+	}
+}
+
+func objectFailedAtCommitNeverReachesTheHub(t *testing.T, kind media.Kind) {
 	server := pgtest.Start(t)
 	ctx := context.Background()
 	key := canvasA
@@ -273,7 +324,7 @@ func TestImageObjectFailedAtCommitNeverReachesTheHub(t *testing.T) {
 		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_object_commit();`); err != nil {
 		t.Fatalf("install commit fault: %v", err)
 	}
-	complete := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindImage, Object: true, ObjectWidth: 16, ObjectHeight: 16}
+	complete := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: kind, Object: true, ObjectWidth: 16, ObjectHeight: 16}
 	if _, err := mediaStore.Apply(ctx, mediaKey(key), media.Operation{ID: "upload-1/complete"}, complete); err == nil || !strings.Contains(err.Error(), "injected commit failure") {
 		t.Fatalf("Complete with a commit fault = %v, want the injected failure", err)
 	}

@@ -97,8 +97,8 @@ type UploadRequest struct {
 }
 
 // UploadResult is the outcome of a successful upload. ObjectID is the canvas
-// image object the upload created, equal to AssetID, or "" when it created
-// none.
+// image or video object the upload created, equal to AssetID, or "" when it
+// created none.
 type UploadResult struct {
 	AssetID  string
 	ObjectID string
@@ -108,8 +108,9 @@ type UploadResult struct {
 
 // Uploads runs the upload pipeline: reserve, store, inspect, complete. Any
 // failure after the reservation releases it and deletes the stored bytes. A
-// non-replacing image or GIF upload completes with a canvas image object at
-// its decoded size; a replacement, audio, and video create none.
+// non-replacing image or GIF upload completes with a canvas image object, and
+// a non-replacing video upload with a canvas video object, at its decoded
+// size; a replacement and audio create none.
 type Uploads struct {
 	store     Store
 	storage   Storage
@@ -240,14 +241,16 @@ func (u *Uploads) replay(ctx context.Context, req UploadRequest, asset Asset) (U
 	return UploadResult{AssetID: asset.ID, ObjectID: completed.ObjectID, Kind: asset.Kind, Usage: completed.Usage}, nil
 }
 
-// createsObject reports whether an upload's completion creates a canvas image
-// object: only a non-replacing image or GIF upload does.
+// createsObject reports whether an upload's completion creates a canvas
+// object: only a non-replacing image, GIF or video upload does (US-011,
+// US-012); audio objects belong to US-014.
 func createsObject(kind Kind, replace bool) bool {
-	return !replace && (kind == KindImage || kind == KindGIF)
+	return !replace && (kind == KindImage || kind == KindGIF || kind == KindVideo)
 }
 
-// naturalSize is the decoded size of an image, or of a GIF's first frame,
-// which every frame matches. It is false when the inspection has no usable size.
+// naturalSize is the decoded size of an image or a video, whose every frame
+// measures it, or of a GIF's first frame, which every frame matches. It is
+// false when the inspection has no usable size.
 func naturalSize(inspection Inspection) (Dimensions, bool) {
 	size := inspection.Dimensions
 	if inspection.Kind == KindGIF {
