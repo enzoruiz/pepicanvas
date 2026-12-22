@@ -24,7 +24,7 @@ WHERE tenant_id = $1 AND canvas_id = $2
 FOR NO KEY UPDATE;
 
 -- name: ListObjects :many
-SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z
+SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z, aspect_width, aspect_height
 FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2
 ORDER BY z;
@@ -48,8 +48,15 @@ WHERE tenant_id = $1 AND canvas_id = $2
 RETURNING revision, (next_z - 1)::bigint AS z;
 
 -- name: InsertObject :exec
-INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z, aspect_width, aspect_height)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+
+-- name: GetObjectAspect :one
+-- The aspect an object keeps, NULL for kinds that keep none; no row for an
+-- object missing from this canvas.
+SELECT aspect_width, aspect_height
+FROM canvas_objects
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
 
 -- name: ObjectExists :one
 SELECT EXISTS (
@@ -73,9 +80,12 @@ UPDATE canvas_objects
 SET x = $4, y = $5, width = $6, height = $7, rotation = $8, z = $9
 WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
 
--- name: DeleteObject :exec
+-- name: DeleteObject :one
+-- Returns the kind and content of the deleted object, so the delete can
+-- remove the media reference a media object's content names.
 DELETE FROM canvas_objects
-WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3
+RETURNING kind, content;
 
 -- name: LockTenantStatus :one
 -- Read after the canvas lock and held until commit, so a deactivation of the

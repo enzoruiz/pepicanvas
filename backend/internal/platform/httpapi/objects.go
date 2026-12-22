@@ -24,13 +24,16 @@ type objectMutationDecoder func(raw json.RawMessage) (canvas.Mutation, error)
 // objectMutations maps each object mutation type to its decoder. A story
 // adds its mutation with one entry and its decoder, and the route, its
 // authorization, the lock gate, and the error answers stay as they are:
-// US-009 registers "set_transform" decoding {object_id, x, y, width, height,
-// rotation} into canvas.SetTransform, and US-010 registers "delete_object"
-// decoding {object_id} into canvas.DeleteObject. locking.ApplyLocked already
-// requires the object's lease for both.
+// US-009 registers "set_transform", decoding {object_id, x, y, width,
+// height, rotation} into canvas.SetTransform, and US-010 registers
+// "delete_object" decoding {object_id} into canvas.DeleteObject.
+// locking.ApplyLocked requires the object's lease for both.
 var objectMutations = map[string]objectMutationDecoder{
-	"create_text": decodeCreateText,
-	"set_text":    decodeSetText,
+	"create_text":   decodeCreateText,
+	"set_text":      decodeSetText,
+	"set_transform": decodeSetTransform,
+	// US-010: deleting needs the object's lease.
+	"delete_object": decodeDeleteObject,
 }
 
 // objectMutationBody is the envelope of every object mutation. The mutation
@@ -60,6 +63,17 @@ type setTextBody struct {
 	ObjectID *string `json:"object_id"`
 	Content  *string `json:"content"`
 	Size     *int    `json:"size"`
+}
+
+// setTransformBody places an object; every field is required, so a client
+// always sends the whole placement it confirmed.
+type setTransformBody struct {
+	ObjectID *string  `json:"object_id"`
+	X        *int     `json:"x"`
+	Y        *int     `json:"y"`
+	Width    *int     `json:"width"`
+	Height   *int     `json:"height"`
+	Rotation *float64 `json:"rotation"`
 }
 
 type objectMutationResult struct {
@@ -99,6 +113,40 @@ func decodeSetText(raw json.RawMessage) (canvas.Mutation, error) {
 		return nil, errMissingFields
 	}
 	return canvas.SetText{ObjectID: *body.ObjectID, Content: *body.Content, Size: *body.Size}, nil
+}
+
+// decodeSetTransform decodes a move, resize, or rotation (US-009). The store
+// puts the object on top and refuses a size that stretches an image or
+// video.
+func decodeSetTransform(raw json.RawMessage) (canvas.Mutation, error) {
+	var body setTransformBody
+	if err := decodeMutation(raw, &body); err != nil {
+		return nil, err
+	}
+	if body.ObjectID == nil || body.X == nil || body.Y == nil || body.Width == nil || body.Height == nil || body.Rotation == nil {
+		return nil, errMissingFields
+	}
+	return canvas.SetTransform{
+		ObjectID:  *body.ObjectID,
+		Transform: canvas.Transform{X: *body.X, Y: *body.Y, Width: *body.Width, Height: *body.Height, Rotation: *body.Rotation},
+	}, nil
+}
+
+type deleteObjectBody struct {
+	ObjectID *string `json:"object_id"`
+}
+
+// decodeDeleteObject decodes {object_id} into canvas.DeleteObject (US-010).
+// Deleting is permanent: there is no restore mutation.
+func decodeDeleteObject(raw json.RawMessage) (canvas.Mutation, error) {
+	var body deleteObjectBody
+	if err := decodeMutation(raw, &body); err != nil {
+		return nil, err
+	}
+	if body.ObjectID == nil {
+		return nil, errMissingFields
+	}
+	return canvas.DeleteObject{ObjectID: *body.ObjectID}, nil
 }
 
 // decodeMutation decodes one JSON object into into with the rules of

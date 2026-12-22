@@ -128,7 +128,7 @@ var mediaCases = []mediaCase{
 			}
 			wantMediaCanvas(t, pool, mediaA, 1, canvas.Object{
 				ID: result.AssetID, Kind: canvas.KindImage, Content: "object-1",
-				Transform: canvas.Transform{X: 420, Width: 1080, Height: 1080}, Z: 1,
+				Transform: canvas.Transform{X: 420, Width: 1080, Height: 1080}, Aspect: canvas.Aspect{Width: 4096, Height: 4096}, Z: 1,
 			})
 		},
 	},
@@ -149,7 +149,7 @@ var mediaCases = []mediaCase{
 			}
 			wantMediaCanvas(t, pool, mediaA, 1, canvas.Object{
 				ID: result.AssetID, Kind: canvas.KindVideo, Content: "object-1",
-				Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}, Z: 1,
+				Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}, Aspect: canvas.Aspect{Width: 1080, Height: 1920}, Z: 1,
 			})
 		},
 	},

@@ -15,6 +15,7 @@ import (
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/access"
 	"github.com/enzoruiz/pepicanvas/backend/internal/canvas"
+	"github.com/enzoruiz/pepicanvas/backend/internal/media"
 	"github.com/enzoruiz/pepicanvas/backend/internal/outbox"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/postgres/db"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/telemetry"
@@ -28,7 +29,9 @@ const DefaultOperationRetention = 10 * time.Minute
 // so mutations of one canvas commit one at a time in revision order. Each
 // accepted mutation retains its operation ID and result, and writes its
 // outbox record, in the same transaction, so a retry returns the committed
-// result without a second effect or a second record.
+// result without a second effect or a second record. Deleting a media object
+// also releases its media reference and, with its last reference, its quota
+// (US-010), so a delete takes the media lock order canvas -> quota -> tenant.
 type CanvasStore struct {
 	pool      *pgxpool.Pool
 	now       func() time.Time
@@ -117,7 +120,8 @@ func (s *CanvasStore) Load(ctx context.Context, key canvas.Key) (canvas.Canvas, 
 					Width: int(object.Width), Height: int(object.Height),
 					Rotation: object.Rotation,
 				},
-				Z: object.Z,
+				Aspect: canvas.Aspect{Width: int(object.AspectWidth.Int32), Height: int(object.AspectHeight.Int32)},
+				Z:      object.Z,
 			})
 		}
 		return nil
@@ -150,9 +154,8 @@ func (s *CanvasStore) Apply(ctx context.Context, key canvas.Key, operation canva
 	var result canvas.Result
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		if _, err := q.LockCanvas(ctx, db.LockCanvasParams{TenantID: key.TenantID, CanvasID: key.CanvasID}); errors.Is(err, pgx.ErrNoRows) {
-			return canvas.ErrNotFound
-		} else if err != nil {
+		quota, err := lockForMutation(ctx, q, key, mutation)
+		if err != nil {
 			return err
 		}
 		// The tenant row stays shared-locked until commit, so a deactivation
@@ -173,7 +176,12 @@ func (s *CanvasStore) Apply(ctx context.Context, key canvas.Key, operation canva
 			result, replay = replayed, found
 			return err
 		}
-		if result, err = mutate(ctx, q, key, mutation); err != nil {
+		if m, ok := mutation.(canvas.DeleteObject); ok {
+			result, err = deleteObject(ctx, q, key, operation, m, quota, now)
+		} else {
+			result, err = mutate(ctx, q, key, mutation)
+		}
+		if err != nil {
 			return err
 		}
 		if err := q.InsertOperation(ctx, db.InsertOperationParams{
@@ -289,7 +297,7 @@ func mutate(ctx context.Context, q *db.Queries, key canvas.Key, mutation canvas.
 		return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, err
 
 	case canvas.SetTransform:
-		if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
+		if err := requireAspect(ctx, q, key, m); err != nil {
 			return canvas.Result{}, err
 		}
 		top, err := q.TakeTopZ(ctx, db.TakeTopZParams{TenantID: tenant, CanvasID: canvasID})
@@ -304,19 +312,89 @@ func mutate(ctx context.Context, q *db.Queries, key canvas.Key, mutation canvas.
 		})
 		return canvas.Result{Revision: top.Revision, ObjectID: m.ObjectID, Z: top.Z}, err
 
-	case canvas.DeleteObject:
-		if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
-			return canvas.Result{}, err
-		}
-		if err := q.DeleteObject(ctx, db.DeleteObjectParams{TenantID: tenant, CanvasID: canvasID, ObjectID: m.ObjectID}); err != nil {
-			return canvas.Result{}, err
-		}
-		revision, err := q.BumpRevision(ctx, db.BumpRevisionParams{TenantID: tenant, CanvasID: canvasID})
-		return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, err
-
 	default:
 		return canvas.Result{}, fmt.Errorf("%w: unsupported mutation %T", canvas.ErrInvalid, mutation)
 	}
+}
+
+// lockForMutation locks the canvas row of a mutation and reports
+// canvas.ErrNotFound for a missing canvas. A delete may release a media
+// asset, so it also locks the quota row, in the order of the media commands,
+// canvas -> quota -> tenant: the canvas in lockCanvasArea's weaker mode,
+// since a media command holding the quota lock checks its usage record's
+// foreign key to the canvas row, and then the quota row. It returns that
+// locked usage, or nil for any other mutation and for a canvas without a
+// quota row, which has no media.
+func lockForMutation(ctx context.Context, q *db.Queries, key canvas.Key, mutation canvas.Mutation) (*media.Usage, error) {
+	if _, ok := mutation.(canvas.DeleteObject); !ok {
+		_, err := q.LockCanvas(ctx, db.LockCanvasParams{TenantID: key.TenantID, CanvasID: key.CanvasID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, canvas.ErrNotFound
+		}
+		return nil, err
+	}
+	mediaKey := media.CanvasKey{TenantID: key.TenantID, CanvasID: key.CanvasID}
+	if _, err := lockCanvasArea(ctx, q, mediaKey); errors.Is(err, media.ErrNotFound) {
+		return nil, canvas.ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	row, err := q.LockMediaUsage(ctx, db.LockMediaUsageParams{TenantID: key.TenantID, CanvasID: key.CanvasID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &media.Usage{QuotaBytes: row.QuotaBytes, UsedBytes: row.UsedBytes, ReservedBytes: row.ReservedBytes}, nil
+}
+
+// deleteObject removes an object permanently and bumps the revision, inside
+// the transaction that holds the canvas lock and, when the canvas has media,
+// the quota lock (US-010). A media object's content is its media reference:
+// the delete removes that reference too, and when it was the asset's last
+// one the asset becomes deleting and its bytes leave the used quota at once,
+// with the media usage record of the delete's operation, as a detach does.
+// TE-013's reconciler then deletes the stored bytes.
+func deleteObject(ctx context.Context, q *db.Queries, key canvas.Key, operation canvas.Operation, m canvas.DeleteObject, quota *media.Usage, now time.Time) (canvas.Result, error) {
+	if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
+		return canvas.Result{}, err
+	}
+	deleted, err := q.DeleteObject(ctx, db.DeleteObjectParams{TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: m.ObjectID})
+	if err != nil {
+		return canvas.Result{}, err
+	}
+	revision, err := q.BumpRevision(ctx, db.BumpRevisionParams{TenantID: key.TenantID, CanvasID: key.CanvasID})
+	if err != nil {
+		return canvas.Result{}, err
+	}
+	if quota != nil && canvas.Kind(deleted.Kind) != canvas.KindText {
+		mediaKey := media.CanvasKey{TenantID: key.TenantID, CanvasID: key.CanvasID}
+		mediaOperation := media.Operation{ID: operation.ID, CorrelationID: operation.CorrelationID}
+		if err := releaseReference(ctx, q, mediaKey, deleted.Content, *quota, mediaOperation, now); err != nil {
+			return canvas.Result{}, err
+		}
+	}
+	return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, nil
+}
+
+// releaseReference removes referenceID, if the canvas still has it, and
+// releases its asset if no reference is left, committing the changed usage
+// under the locked quota row.
+func releaseReference(ctx context.Context, q *db.Queries, key media.CanvasKey, referenceID string, locked media.Usage, operation media.Operation, now time.Time) error {
+	assetID, err := q.DeleteReference(ctx, db.DeleteReferenceParams{TenantID: key.TenantID, CanvasID: key.CanvasID, ReferenceID: referenceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	usage, err := releaseIfUnreferenced(ctx, q, key, assetID, locked, now)
+	if err != nil {
+		return err
+	}
+	_, err = commitUsage(ctx, q, key, locked, usage, operation, now)
+	return err
 }
 
 // createObject inserts object id above every object of the canvas and bumps
@@ -326,12 +404,13 @@ func createObject(ctx context.Context, q *db.Queries, key canvas.Key, id string,
 	if err != nil {
 		return canvas.Result{}, err
 	}
-	t := m.Transform
+	t, aspect := m.Transform, m.ObjectAspect()
 	err = q.InsertObject(ctx, db.InsertObjectParams{
 		TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: id,
 		Kind: string(m.Kind), Content: m.Content, TextSize: textSize(m.TextSize),
 		X: int32(t.X), Y: int32(t.Y), Width: int32(t.Width), Height: int32(t.Height),
 		Rotation: t.Rotation, Z: top.Z,
+		AspectWidth: aspectSide(aspect.Width), AspectHeight: aspectSide(aspect.Height),
 	})
 	return canvas.Result{Revision: top.Revision, ObjectID: id, Z: top.Z}, err
 }
@@ -353,6 +432,26 @@ func insertMutationRecord(ctx context.Context, q *db.Queries, key canvas.Key, op
 		ObjectID: result.ObjectID, Z: result.Z,
 		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
 	})
+}
+
+// aspectSide stores one side of an image or video aspect and NULL for any
+// other kind, whose aspect is zero.
+func aspectSide(side int) pgtype.Int4 {
+	return pgtype.Int4{Int32: int32(side), Valid: side != 0}
+}
+
+// requireAspect reports ErrNotFound for an object missing from this canvas,
+// as requireObject does, and ErrInvalid for a transform whose size breaks
+// the aspect the object keeps (US-009).
+func requireAspect(ctx context.Context, q *db.Queries, key canvas.Key, m canvas.SetTransform) error {
+	row, err := q.GetObjectAspect(ctx, db.GetObjectAspectParams{TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: m.ObjectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return canvas.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return canvas.KeepsAspect(canvas.Aspect{Width: int(row.AspectWidth.Int32), Height: int(row.AspectHeight.Int32)}, m.Transform)
 }
 
 // requireObject reports ErrNotFound for an object that is missing from this

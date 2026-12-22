@@ -451,13 +451,18 @@ func (f *fixture) wantNoObject(t *testing.T) {
 	f.wantCanvas(t, 0)
 }
 
-// imageObject is the object a non-replacing image or GIF upload creates.
-func imageObject(assetID, reference string, z int64, transform canvas.Transform) canvas.Object {
-	return canvas.Object{ID: assetID, Kind: canvas.KindImage, Content: reference, Transform: transform, Z: z}
+// imageObject is the object a non-replacing image or GIF upload creates; it
+// keeps the aspect of its natural size (US-009).
+func imageObject(assetID, reference string, z int64, transform canvas.Transform, natural canvas.Aspect) canvas.Object {
+	return canvas.Object{ID: assetID, Kind: canvas.KindImage, Content: reference, Transform: transform, Aspect: natural, Z: z}
 }
 
-// smallImage is where imageOf's 16x16 image lands on the default canvas.
-var smallImage = canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}
+// smallImage is where imageOf's 16x16 image lands on the default canvas,
+// and smallAspect the aspect it keeps.
+var (
+	smallImage  = canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}
+	smallAspect = canvas.Aspect{Width: 16, Height: 16}
+)
 
 func (f *fixture) request(content, reference string) media.UploadRequest {
 	return media.UploadRequest{
@@ -637,7 +642,7 @@ func TestUploadPipeline(t *testing.T) {
 			t.Fatalf("Upload = %+v, want %+v", result, want)
 		}
 		f.wantUsage(t, 5, 0)
-		f.wantCanvas(t, 1, imageObject(reserved.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(reserved.AssetID, "ref-1", 1, smallImage, smallAspect))
 		asset := f.wantServed(t, result.AssetID, "hello")
 		wantAsset := media.Asset{ID: reserved.AssetID, State: media.StateReady, Kind: media.KindImage, DeclaredBytes: 5, StorageKey: reserved.StorageKey, References: 1}
 		if asset != wantAsset {
@@ -901,7 +906,7 @@ func TestUploadPipeline(t *testing.T) {
 		}
 		f.wantUsage(t, 5, 0)
 		// US-011 S7: the failed completion created no object of its own.
-		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantGone(t, f.reservation(t, req))
 		f.wantServed(t, first.AssetID, "first")
 		if f.storage.objectCount() != 1 {
@@ -942,7 +947,7 @@ func TestUploadPipeline(t *testing.T) {
 			t.Fatalf("retry = %+v, want %+v with the asset's object", again, first)
 		}
 		f.wantUsage(t, 5, 0)
-		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantServed(t, first.AssetID, "hello")
 		if keys := f.storage.putKeys(); len(keys) != 1 || f.storage.objectCount() != 1 {
 			t.Fatalf("storage puts = %v with %d objects, want one", keys, f.storage.objectCount())
@@ -954,7 +959,7 @@ func TestUploadPipeline(t *testing.T) {
 			t.Fatalf("retry with another reference = %v, want ErrOperationConflict", err)
 		}
 		f.wantUsage(t, 5, 0)
-		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantServed(t, first.AssetID, "hello")
 	})
 
@@ -1404,8 +1409,9 @@ func TestUploadCreatesItsImageObject(t *testing.T) {
 		inspect  func(data []byte) media.Inspection
 		kind     media.Kind
 		want     canvas.Transform
+		natural  canvas.Aspect
 	}{
-		{"undeclared image at its natural size", "", imageOf, media.KindImage, smallImage},
+		{"undeclared image at its natural size", "", imageOf, media.KindImage, smallImage, smallAspect},
 		{
 			name: "declared largest image scaled down to fit", declared: "image/png", kind: media.KindImage,
 			inspect: func(data []byte) media.Inspection {
@@ -1413,17 +1419,20 @@ func TestUploadCreatesItsImageObject(t *testing.T) {
 				inspection.Dimensions = media.Dimensions{Width: 4096, Height: 4096}
 				return inspection
 			},
-			want: canvas.Transform{X: 420, Width: 1080, Height: 1080},
+			want:    canvas.Transform{X: 420, Width: 1080, Height: 1080},
+			natural: canvas.Aspect{Width: 4096, Height: 4096},
 		},
 		{
 			name: "declared GIF at its frame size", declared: "image/gif", kind: media.KindGIF,
 			inspect: func(data []byte) media.Inspection { return gifOf(data, 300, 200) },
 			want:    canvas.Transform{X: 810, Y: 440, Width: 300, Height: 200},
+			natural: canvas.Aspect{Width: 300, Height: 200},
 		},
 		{
 			name: "GIF sliver keeps one pixel", kind: media.KindGIF,
 			inspect: func(data []byte) media.Inspection { return gifOf(data, 1, 4096) },
 			want:    canvas.Transform{X: 959, Width: 1, Height: 1080},
+			natural: canvas.Aspect{Width: 1, Height: 4096},
 		},
 	}
 	for _, tc := range cases {
@@ -1444,7 +1453,7 @@ func TestUploadCreatesItsImageObject(t *testing.T) {
 			if result != want {
 				t.Fatalf("Upload = %+v, want %+v", result, want)
 			}
-			object := imageObject(reserved.AssetID, "ref-1", 2, tc.want)
+			object := imageObject(reserved.AssetID, "ref-1", 2, tc.want, tc.natural)
 			f.wantCanvas(t, 2, textObject, object)
 			f.wantServed(t, result.AssetID, "hello")
 
@@ -1508,7 +1517,7 @@ func TestUploadCreatesItsVideoObject(t *testing.T) {
 			if result != want {
 				t.Fatalf("Upload = %+v, want %+v", result, want)
 			}
-			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: tc.want, Z: 2}
+			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: tc.want, Aspect: canvas.Aspect{Width: tc.width, Height: tc.height}, Z: 2}
 			f.wantCanvas(t, 2, textObject, object)
 			f.wantServed(t, result.AssetID, "hello")
 
@@ -1537,7 +1546,7 @@ func TestUploadCreatesItsVideoObject(t *testing.T) {
 		f := srv.fixture(t)
 		f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 640, 360), nil })
 		original := f.mustUpload(t, f.request("hello", "ref-1"))
-		videoObject := canvas.Object{ID: original.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 640, Y: 360, Width: 640, Height: 360}, Z: 1}
+		videoObject := canvas.Object{ID: original.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 640, Y: 360, Width: 640, Height: 360}, Aspect: canvas.Aspect{Width: 640, Height: 360}, Z: 1}
 		req := f.request("goodbye", "ref-1")
 		req.Replace = true
 		replaced := f.mustUpload(t, req)
@@ -1563,7 +1572,7 @@ func TestUploadCreatesItsVideoObject(t *testing.T) {
 			t.Fatalf("Upload = %v, want ErrReferenceExists", err)
 		}
 		f.wantUsage(t, 5, 0)
-		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantGone(t, f.reservation(t, req))
 		if f.storage.objectCount() != 1 {
 			t.Fatalf("storage holds %d objects, want only the first", f.storage.objectCount())
@@ -1659,7 +1668,7 @@ func TestUploadCreatesItsAudioControl(t *testing.T) {
 			t.Fatalf("Upload = %v, want ErrReferenceExists", err)
 		}
 		f.wantUsage(t, 5, 0)
-		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantGone(t, f.reservation(t, req))
 		if f.storage.objectCount() != 1 {
 			t.Fatalf("storage holds %d objects, want only the first", f.storage.objectCount())
@@ -1685,7 +1694,7 @@ func TestUploadWithoutAnImageObject(t *testing.T) {
 		if again := f.mustUpload(t, retry); again != replaced {
 			t.Fatalf("retry of the replacement = %+v, want %+v", again, replaced)
 		}
-		f.wantCanvas(t, 1, imageObject(original.AssetID, "ref-1", 1, smallImage))
+		f.wantCanvas(t, 1, imageObject(original.AssetID, "ref-1", 1, smallImage, smallAspect))
 		f.wantUsage(t, 7, 0)
 	})
 }
@@ -1720,7 +1729,7 @@ func TestConcurrentImageUploadsCountOnlyConfirmedOnes(t *testing.T) {
 			t.Fatalf("upload %d = %+v, %v; want success with its object", i, results[i], errs[i])
 		}
 		used += int64(i + 1)
-		objects[results[i].AssetID] = canvas.Object{ID: results[i].AssetID, Kind: canvas.KindImage, Content: fmt.Sprintf("ref-%d", i), Transform: smallImage}
+		objects[results[i].AssetID] = canvas.Object{ID: results[i].AssetID, Kind: canvas.KindImage, Content: fmt.Sprintf("ref-%d", i), Transform: smallImage, Aspect: smallAspect}
 	}
 	f.wantUsage(t, used, 0)
 	loaded, err := f.canvases.Load(context.Background(), f.canvasKey())

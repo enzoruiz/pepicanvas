@@ -20,6 +20,7 @@ import {
   revokeMember,
   setDimensions,
   setText,
+  setTransform,
   uploadMedia,
 } from "./api";
 
@@ -149,6 +150,28 @@ describe("getOwnCanvas", () => {
     });
   });
 
+  // US-009 D2: image and video objects carry the aspect they keep.
+  it("reads the aspect of a media object", async () => {
+    const image = {
+      ...textObject,
+      kind: "image",
+      aspect: { width: 1920, height: 1080 },
+    };
+    replies.push(
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 7,
+        objects: [image],
+      }),
+    );
+
+    const result = await getOwnCanvas();
+    expect(result.ok && result.value.objects[0]).toEqual(image);
+  });
+
   it("reports forbidden for an account that is not active", async () => {
     replies.push(json(403, { error: "forbidden" }));
 
@@ -188,6 +211,19 @@ describe("getOwnCanvas", () => {
     ["a fractional size", { objects: [{ ...textObject, size: 12.5 }] }],
     ["a string size", { objects: [{ ...textObject, size: "48" }] }],
     ["a null size", { objects: [{ ...textObject, size: null }] }],
+    ["a null aspect", { objects: [{ ...textObject, aspect: null }] }],
+    [
+      "a fractional aspect",
+      { objects: [{ ...textObject, aspect: { width: 16.5, height: 9 } }] },
+    ],
+    [
+      "an aspect without height",
+      { objects: [{ ...textObject, aspect: { width: 16 } }] },
+    ],
+    [
+      "a zero aspect",
+      { objects: [{ ...textObject, aspect: { width: 0, height: 9 } }] },
+    ],
     ["a fractional canvas width", { width: 1920.5 }],
     ["no tenant", { tenant_id: undefined }],
     ["a numeric tenant", { tenant_id: 1 }],
@@ -1595,5 +1631,73 @@ describe("mediaContentUrl", () => {
   // A dot segment would be normalized by the browser into another route.
   it.each(["", ".", ".."])("has no URL for the reference %o", (reference) => {
     expect(mediaContentUrl(tenantId, canvasId, reference)).toBeUndefined();
+  });
+});
+
+describe("setTransform", () => {
+  const input = {
+    operationId: "operation-id-0003",
+    lockSessionId: "pls-1",
+    objectId: "obj-9",
+    x: -40,
+    y: 70,
+    width: 640,
+    height: 360,
+    rotation: 12.5,
+  };
+
+  // US-009 S4-S6: a transform names the whole placement under its lock.
+  it("posts a set_transform mutation under the lock session", async () => {
+    replies.push(json(200, confirmed));
+
+    expect(await setTransform("csrf", tenantId, canvasId, input)).toEqual({
+      ok: true,
+      value: { revision: 9, objectId: "obj-9", z: 4 },
+    });
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: mutationsPath,
+        headers: { "X-CSRF-Token": "csrf", "Content-Type": "application/json" },
+        body: {
+          operation_id: "operation-id-0003",
+          lock_session_id: "pls-1",
+          type: "set_transform",
+          mutation: {
+            object_id: "obj-9",
+            x: -40,
+            y: 70,
+            width: 640,
+            height: 360,
+            rotation: 12.5,
+          },
+        },
+        raw: undefined,
+      },
+    ]);
+  });
+
+  it.each([
+    ["bad_request", 400],
+    ["forbidden", 403],
+    ["conflict", 409],
+    ["not_lock_holder", 409],
+    ["lock_session_gone", 410],
+  ])("knows %s", async (code, status) => {
+    replies.push(json(status, { error: code }));
+
+    expect(await setTransform("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: code,
+    });
+  });
+
+  it("reports a lost answer as unavailable", async () => {
+    replies.push("network-error");
+
+    expect(await setTransform("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: "unavailable",
+    });
   });
 });

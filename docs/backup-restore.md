@@ -194,7 +194,9 @@ Consumidores cerrados que declaran CTRL-RESTORE-01, más los de la regla 9. «Hu
 | US-011 (#24) | Demostrado: assets `image`, `gif` y `video` restaurados byte a byte con su dueño, el objeto `image` del canvas y su referencia, y `reference_targets_ready` sin violaciones. |
 | US-008 (#21) | Demostrado: huella de `canvas_objects` con objetos `text` de dos tenants y `text_size` 12, 48 y 200; el contenido y el tamaño restaurados son idénticos a los del punto de la copia. |
 | US-012 (#25) | Demostrado: un objeto `video` cuyo contenido es una referencia que, después de restaurar, resuelve al asset `video` `ready`, restaurado byte a byte con su dueño, y `reference_targets_ready` sin violaciones. |
-| US-014 (#26) | Demostrado: un control `audio` (1×1 en el origen) cuya referencia, después de restaurar, resuelve al asset `audio` `ready`, restaurado byte a byte con su dueño, y `reference_targets_ready` sin violaciones. |
+| US-009 (#22) | Demostrado: objetos `image` y `video` transformados se restauran con su posición, tamaño, orden y aspecto guardado, junto con la revisión de su canvas. |
+| US-010 (#23) | Demostrado: un objeto borrado antes de la copia, su referencia y su asset liberado no vuelven al restaurar; la cuota liberada sigue libre y la operación del borrado sigue retenida. |
+| US-014 (#26) | Demostrado: un control `audio` (1×1 en el origen, sin aspecto) cuya referencia, después de restaurar, resuelve al asset `audio` `ready`, restaurado byte a byte con su dueño, y `reference_targets_ready` sin violaciones. |
 | US-016 (#19) | Demostrado: `usage_used_matches_ready`, `usage_reserved_matches_pending` y `outbox_usage_version_not_ahead` sin violaciones, y huella de `media_usage` con su versión. |
 | TE-018 (#46) | No aplica: define el catálogo de controles y su validador, sin estado durable que respaldar. |
 | TE-001 (#1) | No aplica: no lista CTRL-RESTORE-01; es una política pura sin estado durable, que decide sobre los hechos restaurados. |

@@ -77,6 +77,9 @@ type objectUpload struct {
 	reject     func(context.Context, []byte) (media.Inspection, error)
 	objectKind canvas.Kind
 	placed     canvas.Transform
+	// aspect is the aspect the object keeps (US-009): the natural size of a
+	// video, none for an audio control.
+	aspect canvas.Aspect
 }
 
 // US-012 S7, S9, S13 (CTRL-S3-01): a video upload interrupted at each
@@ -96,6 +99,7 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			return videoOf(data, 0, 0), nil
 		},
 		objectKind: canvas.KindVideo, placed: canvas.Transform{X: 656, Width: 608, Height: 1080},
+		aspect: canvas.Aspect{Width: 1080, Height: 1920},
 	})
 }
 
@@ -116,6 +120,7 @@ func reconcileObjectUploadInterruptions(t *testing.T, upload objectUpload) {
 	ctx := context.Background()
 	valid := upload.inspect
 	placed := upload.placed
+	natural := upload.aspect
 
 	for _, tc := range []struct {
 		name          string
@@ -156,7 +161,7 @@ func reconcileObjectUploadInterruptions(t *testing.T, upload objectUpload) {
 			if err != nil {
 				t.Fatalf("Run before the TTL: %v", err)
 			}
-			object := canvas.Object{ID: reserved.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Z: 1}
+			object := canvas.Object{ID: reserved.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Aspect: natural, Z: 1}
 			confirmed := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: upload.kind, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
 			switch {
 			case tc.committed:
@@ -238,7 +243,7 @@ func reconcileObjectUploadInterruptions(t *testing.T, upload objectUpload) {
 			if again.AssetID == reserved.AssetID || again.ObjectID != again.AssetID || again.Kind != upload.kind {
 				t.Fatalf("retry after the cleanup = %+v, want a new asset and object", again)
 			}
-			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Z: 1})
+			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Aspect: natural, Z: 1})
 			f.wantServed(t, again.AssetID, "hello")
 			f.wantUsage(t, 5, 0)
 			if f.storage.objectCount() != 1 {

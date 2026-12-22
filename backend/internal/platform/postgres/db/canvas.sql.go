@@ -46,9 +46,10 @@ func (q *Queries) CreateCanvas(ctx context.Context, arg CreateCanvasParams) erro
 	return err
 }
 
-const deleteObject = `-- name: DeleteObject :exec
+const deleteObject = `-- name: DeleteObject :one
 DELETE FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3
+RETURNING kind, content
 `
 
 type DeleteObjectParams struct {
@@ -57,9 +58,18 @@ type DeleteObjectParams struct {
 	ObjectID string
 }
 
-func (q *Queries) DeleteObject(ctx context.Context, arg DeleteObjectParams) error {
-	_, err := q.db.Exec(ctx, deleteObject, arg.TenantID, arg.CanvasID, arg.ObjectID)
-	return err
+type DeleteObjectRow struct {
+	Kind    string
+	Content string
+}
+
+// Returns the kind and content of the deleted object, so the delete can
+// remove the media reference a media object's content names.
+func (q *Queries) DeleteObject(ctx context.Context, arg DeleteObjectParams) (DeleteObjectRow, error) {
+	row := q.db.QueryRow(ctx, deleteObject, arg.TenantID, arg.CanvasID, arg.ObjectID)
+	var i DeleteObjectRow
+	err := row.Scan(&i.Kind, &i.Content)
+	return i, err
 }
 
 const getCanvas = `-- name: GetCanvas :one
@@ -86,24 +96,52 @@ func (q *Queries) GetCanvas(ctx context.Context, arg GetCanvasParams) (GetCanvas
 	return i, err
 }
 
-const insertObject = `-- name: InsertObject :exec
-INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+const getObjectAspect = `-- name: GetObjectAspect :one
+SELECT aspect_width, aspect_height
+FROM canvas_objects
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3
 `
 
-type InsertObjectParams struct {
+type GetObjectAspectParams struct {
 	TenantID string
 	CanvasID string
 	ObjectID string
-	Kind     string
-	Content  string
-	TextSize pgtype.Int2
-	X        int32
-	Y        int32
-	Width    int32
-	Height   int32
-	Rotation float64
-	Z        int64
+}
+
+type GetObjectAspectRow struct {
+	AspectWidth  pgtype.Int4
+	AspectHeight pgtype.Int4
+}
+
+// The aspect an object keeps, NULL for kinds that keep none; no row for an
+// object missing from this canvas.
+func (q *Queries) GetObjectAspect(ctx context.Context, arg GetObjectAspectParams) (GetObjectAspectRow, error) {
+	row := q.db.QueryRow(ctx, getObjectAspect, arg.TenantID, arg.CanvasID, arg.ObjectID)
+	var i GetObjectAspectRow
+	err := row.Scan(&i.AspectWidth, &i.AspectHeight)
+	return i, err
+}
+
+const insertObject = `-- name: InsertObject :exec
+INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z, aspect_width, aspect_height)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+`
+
+type InsertObjectParams struct {
+	TenantID     string
+	CanvasID     string
+	ObjectID     string
+	Kind         string
+	Content      string
+	TextSize     pgtype.Int2
+	X            int32
+	Y            int32
+	Width        int32
+	Height       int32
+	Rotation     float64
+	Z            int64
+	AspectWidth  pgtype.Int4
+	AspectHeight pgtype.Int4
 }
 
 func (q *Queries) InsertObject(ctx context.Context, arg InsertObjectParams) error {
@@ -120,12 +158,14 @@ func (q *Queries) InsertObject(ctx context.Context, arg InsertObjectParams) erro
 		arg.Height,
 		arg.Rotation,
 		arg.Z,
+		arg.AspectWidth,
+		arg.AspectHeight,
 	)
 	return err
 }
 
 const listObjects = `-- name: ListObjects :many
-SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z
+SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z, aspect_width, aspect_height
 FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2
 ORDER BY z
@@ -137,16 +177,18 @@ type ListObjectsParams struct {
 }
 
 type ListObjectsRow struct {
-	ObjectID string
-	Kind     string
-	Content  string
-	TextSize pgtype.Int2
-	X        int32
-	Y        int32
-	Width    int32
-	Height   int32
-	Rotation float64
-	Z        int64
+	ObjectID     string
+	Kind         string
+	Content      string
+	TextSize     pgtype.Int2
+	X            int32
+	Y            int32
+	Width        int32
+	Height       int32
+	Rotation     float64
+	Z            int64
+	AspectWidth  pgtype.Int4
+	AspectHeight pgtype.Int4
 }
 
 func (q *Queries) ListObjects(ctx context.Context, arg ListObjectsParams) ([]ListObjectsRow, error) {
@@ -169,6 +211,8 @@ func (q *Queries) ListObjects(ctx context.Context, arg ListObjectsParams) ([]Lis
 			&i.Height,
 			&i.Rotation,
 			&i.Z,
+			&i.AspectWidth,
+			&i.AspectHeight,
 		); err != nil {
 			return nil, err
 		}

@@ -519,21 +519,26 @@ func lockCanvasArea(ctx context.Context, q *db.Queries, key media.CanvasKey) (ca
 // image object for an image or a GIF, a video object for a video and an
 // audio control for audio: its ID is the asset ID and its content the
 // reference, placed on top, a visual object fitted into the locked canvas
-// area with its aspect preserved and an audio control at
-// canvas.ControlTransform, with the create_object outbox record under the
-// media operation, as CanvasStore.Apply writes for a canvas.CreateObject.
-// Playback is not stored.
+// area with its aspect preserved, keeping its decoded size as the aspect of
+// every later resize (US-009), and an audio control at
+// canvas.ControlTransform with no aspect, with the create_object outbox
+// record under the media operation, as CanvasStore.Apply writes for a
+// canvas.CreateObject. Playback is not stored.
 func createMediaObject(ctx context.Context, q *db.Queries, key media.CanvasKey, operation media.Operation, c media.Complete, area canvas.Dimensions, now time.Time) error {
 	canvasKey := canvas.Key{TenantID: key.TenantID, CanvasID: key.CanvasID}
 	canvasOperation := canvas.Operation{ID: operation.ID, CorrelationID: operation.CorrelationID}
 	mutation := canvas.CreateObject{Kind: canvas.KindImage, Content: c.ReferenceID}
 	switch c.Kind {
 	case media.KindAudio:
+		// An audio control has no natural size, so it keeps no aspect.
 		mutation.Kind, mutation.Transform = canvas.KindAudio, canvas.ControlTransform
 	case media.KindVideo:
-		mutation.Kind, mutation.Transform = canvas.KindVideo, canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)
-	default:
+		mutation.Kind = canvas.KindVideo
+	}
+	if mutation.Kind != canvas.KindAudio {
+		// The object keeps the aspect of its decoded media (US-009).
 		mutation.Transform = canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)
+		mutation.Aspect = canvas.Aspect{Width: c.ObjectWidth, Height: c.ObjectHeight}
 	}
 	if err := canvas.Validate(canvasKey, canvasOperation, mutation); err != nil {
 		return err

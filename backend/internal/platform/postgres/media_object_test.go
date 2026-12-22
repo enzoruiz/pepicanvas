@@ -105,12 +105,12 @@ func TestMediaCompleteWithObjectCreatesItsObjectAndRecord(t *testing.T) {
 		t.Fatalf("commit hook ran %d times for the completion, want once", got-commitsBefore)
 	}
 	placed := canvas.Transform{X: 810, Y: 440, Width: 300, Height: 200}
-	object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindImage, Content: "ref-1", Transform: placed, Z: 2}
+	object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindImage, Content: "ref-1", Transform: placed, Aspect: canvas.Aspect{Width: 300, Height: 200}, Z: 2}
 	wantMediaCanvas(t, pool, mediaA, 2, textObject, object)
 	records := objectRecords(t, pool, mediaA)
 	wantRecord := objectRecord{
 		revision: 2, operationID: operation.ID, correlationID: operation.CorrelationID, objectID: reserved.AssetID, z: 2,
-		mutation: canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: placed},
+		mutation: canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: placed, Aspect: canvas.Aspect{Width: 300, Height: 200}},
 	}
 	if len(records) != 2 || records[1] != wantRecord {
 		t.Fatalf("outbox mutation records = %+v, want the text record and %+v", records, wantRecord)
@@ -176,11 +176,12 @@ func TestMediaCompleteWithVideoObjectCreatesAVideoObjectAndRecord(t *testing.T) 
 			t.Fatalf("%s: commit hook ran %d times for the completion, want once", tc.name, got-commitsBefore)
 		}
 		revision := int64(i + 2)
-		objects = append(objects, canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: reference, Transform: tc.want, Z: int64(i + 1)})
+		natural := canvas.Aspect{Width: tc.width, Height: tc.height}
+		objects = append(objects, canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: reference, Transform: tc.want, Aspect: natural, Z: int64(i + 1)})
 		wantMediaCanvas(t, pool, mediaA, revision, objects...)
 		records = append(records, objectRecord{
 			revision: revision, operationID: operation.ID, correlationID: operation.CorrelationID, objectID: reserved.AssetID, z: int64(i + 1),
-			mutation: canvas.CreateObject{Kind: canvas.KindVideo, Content: reference, Transform: tc.want},
+			mutation: canvas.CreateObject{Kind: canvas.KindVideo, Content: reference, Transform: tc.want, Aspect: natural},
 		})
 		// The resize is the first mutation record.
 		if got := objectRecords(t, pool, mediaA); len(got) != len(records)+1 || !slices.Equal(got[1:], records) {
@@ -293,7 +294,9 @@ func TestMediaCompleteWithObjectAfterRetentionCreatesNothing(t *testing.T) {
 			operation := nextMediaOperation()
 			command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: tc.kind, Object: true, ObjectWidth: tc.size, ObjectHeight: tc.size}
 			completed := mustApplyMedia(t, store, mediaA, operation, command)
-			object := canvas.Object{ID: reserved.AssetID, Kind: tc.object, Content: "ref-1", Transform: tc.placed, Z: 1}
+			// A visual object keeps its natural size as its aspect; an audio
+			// control keeps none (US-009).
+			object := canvas.Object{ID: reserved.AssetID, Kind: tc.object, Content: "ref-1", Transform: tc.placed, Aspect: canvas.Aspect{Width: tc.size, Height: tc.size}, Z: 1}
 
 			clock.Set(start.Add(ttl - time.Microsecond))
 			if replay := mustApplyMedia(t, store, mediaA, operation, command); replay != completed {

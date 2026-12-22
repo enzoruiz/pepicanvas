@@ -188,6 +188,8 @@ const (
 func write(t *testing.T, store canvas.Store, key canvas.Key, rng *rand.Rand, writer int) {
 	kinds := []canvas.Kind{canvas.KindText, canvas.KindImage, canvas.KindVideo, canvas.KindAudio}
 	var own []string
+	// aspects holds the aspect each own image or video keeps (US-009).
+	aspects := map[string]canvas.Aspect{}
 	for step := range mutationsPerWrite {
 		var mutation canvas.Mutation
 		action := step % 7
@@ -205,7 +207,11 @@ func write(t *testing.T, store canvas.Store, key canvas.Key, rng *rand.Rand, wri
 		case 3:
 			mutation = canvas.SetContent{ObjectID: own[rng.IntN(len(own))], Content: fmt.Sprintf("edit-w%d-s%d", writer, step)}
 		case 4:
-			mutation = canvas.SetTransform{ObjectID: own[rng.IntN(len(own))], Transform: transform}
+			id := own[rng.IntN(len(own))]
+			if aspect, ok := aspects[id]; ok {
+				transform.Height = aspect.HeightFor(transform.Width)
+			}
+			mutation = canvas.SetTransform{ObjectID: id, Transform: transform}
 		case 5:
 			mutation = canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: canvas.MinWidth + rng.IntN(1000), Height: canvas.MinHeight + rng.IntN(1000)}}
 		default:
@@ -219,8 +225,11 @@ func write(t *testing.T, store canvas.Store, key canvas.Key, rng *rand.Rand, wri
 			t.Errorf("writer %d step %d Apply(%T): %v", writer, step, mutation, err)
 			return
 		}
-		if _, ok := mutation.(canvas.CreateObject); ok {
+		if create, ok := mutation.(canvas.CreateObject); ok {
 			own = append(own, result.ObjectID)
+			if aspect := create.ObjectAspect(); aspect != (canvas.Aspect{}) {
+				aspects[result.ObjectID] = aspect
+			}
 		}
 		time.Sleep(time.Duration(rng.IntN(1500)) * time.Microsecond)
 	}

@@ -208,9 +208,11 @@ func TestBoundariesRoundTrip(t *testing.T) {
 	content := strings.Repeat("😀", canvas.MaxContentBytes/4)
 	mustCreate(t, store, key)
 
+	// An audio object keeps no aspect (US-009), so it takes both extreme
+	// sizes in turn.
 	low := canvas.Transform{X: -canvas.MaxCoordinate, Y: -canvas.MaxCoordinate, Width: canvas.MaxObjectSize, Height: 1, Rotation: math.Nextafter(360, 0)}
-	created := mustApply(t, store, key, operation, canvas.CreateObject{Kind: canvas.KindVideo, Content: content, Transform: low})
-	want := canvas.Object{ID: created.ObjectID, Kind: canvas.KindVideo, Content: content, Transform: low, Z: created.Z}
+	created := mustApply(t, store, key, operation, canvas.CreateObject{Kind: canvas.KindAudio, Content: content, Transform: low})
+	want := canvas.Object{ID: created.ObjectID, Kind: canvas.KindAudio, Content: content, Transform: low, Z: created.Z}
 	if got := mustLoad(t, store, key); len(got.Objects) != 1 || !reflect.DeepEqual(got.Objects[0], want) {
 		t.Fatalf("boundary object = %+v, want %+v", got.Objects, want)
 	}

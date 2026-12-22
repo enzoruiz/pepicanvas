@@ -25,6 +25,9 @@ export interface CanvasObject {
   z: number;
   // The font size in CSS pixels of a text object; other kinds have none.
   size?: number;
+  // The width to height ratio an image or video object keeps through every
+  // resize (US-009); other kinds have none.
+  aspect?: { width: number; height: number };
 }
 
 interface CanvasSurfaceProps {
