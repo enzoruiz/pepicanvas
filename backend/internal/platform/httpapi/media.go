@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/access"
 	"github.com/enzoruiz/pepicanvas/backend/internal/canvas"
@@ -24,8 +25,17 @@ import (
 const uploadContentType = "application/octet-stream"
 
 // imageTypes are the image media types an upload may declare (US-011), which
-// the inspection must then find, and the only types the content route serves.
+// the inspection must then find, and the image types the content route serves.
 var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true}
+
+// videoType is the only video media type an upload may declare (US-012) and
+// the content route serves.
+const videoType = "video/mp4"
+
+// uploadTimeout bounds reading an upload body and answering it, replacing the
+// server's read and write timeouts for that request only: it covers a
+// 100 000 000-byte body at about 1.6 Mbit/s plus the 120 s video inspection.
+const uploadTimeout = 10 * time.Minute
 
 // sniffBytes is how much of a stored file http.DetectContentType reads.
 const sniffBytes = 512
@@ -50,9 +60,9 @@ func newUsageBody(usage media.Usage) usageBody {
 	}
 }
 
-// uploadResult is the upload answer. ObjectID names the canvas image object
-// the upload created, equal to AssetID; it is omitted when the upload created
-// none (a replacement, audio, or video).
+// uploadResult is the upload answer. ObjectID names the canvas image or video
+// object the upload created, equal to AssetID; it is omitted when the upload
+// created none (a replacement or audio).
 type uploadResult struct {
 	AssetID  string    `json:"asset_id"`
 	ObjectID string    `json:"object_id,omitempty"`
@@ -163,10 +173,12 @@ func (a *api) mediaUsage(w http.ResponseWriter, r *http.Request) {
 // checked before the request is parsed, and the content type and the
 // declared size, the exact Content-Length, before anything is reserved. The
 // body is application/octet-stream, which declares nothing, or one of the
-// image types, which the inspection must confirm; another image type, SVG
-// included, is rejected as an unsupported kind, and a declared image above
-// the image byte limit as too large. The caller is reauthorized before each
-// commit. A retry under the same operation ID repeats the answer without a
+// image types or video/mp4, which the inspection must confirm; another image
+// or video type, SVG and WebM included, is rejected as an unsupported kind,
+// and a declared image or video above its byte limit as too large. Past
+// those checks the request's read and write deadlines move to uploadTimeout,
+// so a body at the video limit is not cut by the server's timeouts. The
+// caller is reauthorized before each commit. A retry under the same operation ID repeats the answer without a
 // second effect.
 func (a *api) uploadMedia(w http.ResponseWriter, r *http.Request) {
 	_, principal, ok := a.authenticate(w, r)
@@ -197,14 +209,18 @@ func (a *api) uploadMedia(w http.ResponseWriter, r *http.Request) {
 	var declared string
 	switch mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); {
 	case err == nil && mediaType == uploadContentType:
-	case err == nil && imageTypes[mediaType]:
+	case err == nil && (imageTypes[mediaType] || mediaType == videoType):
 		declared = mediaType
-	case err == nil && strings.HasPrefix(mediaType, "image/"):
+	case err == nil && (strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(mediaType, "video/")):
 		a.mediaError(w, r, key, media.Reject(media.RejectionUnsupportedKind))
 		return
 	default:
-		a.responder.Error(w, r, httpx.ErrBadRequest, errors.New("content type must be "+uploadContentType+" or a supported image type"))
+		a.responder.Error(w, r, httpx.ErrBadRequest, errors.New("content type must be "+uploadContentType+", a supported image type, or "+videoType))
 		return
+	}
+	declaredLimit := media.DefaultLimits().MaxImageBytes
+	if declared == videoType {
+		declaredLimit = media.DefaultLimits().MaxVideoBytes
 	}
 	switch {
 	case r.ContentLength < 0:
@@ -213,7 +229,7 @@ func (a *api) uploadMedia(w http.ResponseWriter, r *http.Request) {
 	case r.ContentLength == 0:
 		a.responder.Error(w, r, httpx.ErrBadRequest, errors.New("upload body is empty"))
 		return
-	case declared != "" && r.ContentLength > media.DefaultLimits().MaxImageBytes:
+	case declared != "" && r.ContentLength > declaredLimit:
 		// The inspection would reject it, so nothing is reserved or read.
 		a.mediaError(w, r, key, media.Reject(media.RejectionInputTooLarge))
 		return
@@ -222,6 +238,7 @@ func (a *api) uploadMedia(w http.ResponseWriter, r *http.Request) {
 		a.responder.Error(w, r, httpx.ErrQuotaExceeded, media.ErrQuotaExceeded)
 		return
 	}
+	a.extendDeadlines(w, r, time.Now().Add(uploadTimeout))
 	uploads := media.NewUploads(a.guarded(principal), a.Storage, a.Inspector)
 	result, err := uploads.Upload(r.Context(), media.UploadRequest{
 		Key:           mediaKey(key),
@@ -240,13 +257,30 @@ func (a *api) uploadMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, uploadResult{AssetID: result.AssetID, ObjectID: result.ObjectID, Kind: string(result.Kind), Usage: newUsageBody(result.Usage)})
 }
 
-// mediaContent serves the bytes of the ready image or GIF that a reference of
-// the canvas names, to a caller who may view the canvas; every denial is the
-// canvas route's forbidden. A missing reference, one of another canvas, an
-// asset that is not ready, and audio or video (until US-012) are the same
-// not found. The type is sniffed from the stored bytes and must be one of
-// the image types, matching the asset's kind; anything else is an internal
-// error, never served under a guessed type. The answer is private and
+// extendDeadlines moves the read and write deadlines of the request's
+// connection to deadline, so a large upload is not cut by the server's
+// timeouts. A writer without deadlines, such as a test recorder, keeps none;
+// any other failure is logged and the server's timeouts stay.
+func (a *api) extendDeadlines(w http.ResponseWriter, r *http.Request, deadline time.Time) {
+	controller := http.NewResponseController(w)
+	for _, d := range []struct {
+		name string
+		set  func(time.Time) error
+	}{{"read", controller.SetReadDeadline}, {"write", controller.SetWriteDeadline}} {
+		if err := d.set(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			a.Logger.LogAttrs(r.Context(), slog.LevelWarn, "upload deadline not extended", slog.String("deadline", d.name), slog.Any("error", err))
+		}
+	}
+}
+
+// mediaContent serves the bytes of the ready image, GIF, or MP4 video that a
+// reference of the canvas names, to a caller who may view the canvas; every
+// denial is the canvas route's forbidden. A missing reference, one of another
+// canvas, an asset that is not ready, and audio are the same not found. The
+// type is sniffed from the stored bytes and must be one of the image types or
+// video/mp4, matching the asset's kind; anything else is an internal error,
+// never served under a guessed type. The whole file is served: a Range header
+// is ignored and no range is offered. The answer is private and
 // revalidated against the asset ID as its ETag. The caller is reauthorized
 // after the read and before the answer, revalidation included, so bytes read
 // before a revocation are never served after it (US-006 S8). Neither the URL
@@ -266,7 +300,7 @@ func (a *api) mediaContent(w http.ResponseWriter, r *http.Request) {
 	}
 	asset, err := a.Media.ReadyReference(r.Context(), mediaKey(key), r.PathValue("referenceID"))
 	switch {
-	case err == nil && (asset.Kind == media.KindImage || asset.Kind == media.KindGIF):
+	case err == nil && (asset.Kind == media.KindImage || asset.Kind == media.KindGIF || asset.Kind == media.KindVideo):
 	case err == nil, errors.Is(err, media.ErrNotFound), errors.Is(err, media.ErrInvalid):
 		a.mediaNotFound(w, r, key, media.ErrNotFound)
 		return
@@ -296,8 +330,8 @@ func (a *api) mediaContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mediaType := http.DetectContentType(head)
-	if !imageTypes[mediaType] || (mediaType == "image/gif") != (asset.Kind == media.KindGIF) {
-		a.responder.Error(w, r, httpx.ErrInternal, errors.New("stored bytes are not an image of the asset's kind"))
+	if !servesAs(asset.Kind, mediaType) {
+		a.responder.Error(w, r, httpx.ErrInternal, errors.New("stored bytes are not of the asset's kind"))
 		return
 	}
 	a.deliverWith(w, r, principal, key, func() {
@@ -305,7 +339,22 @@ func (a *api) mediaContent(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeContent writes the image answer: headers, then the sniffed head and the
+// servesAs reports whether stored bytes sniffed as mediaType may be served
+// for an asset of kind.
+func servesAs(kind media.Kind, mediaType string) bool {
+	switch kind {
+	case media.KindGIF:
+		return mediaType == "image/gif"
+	case media.KindImage:
+		return imageTypes[mediaType] && mediaType != "image/gif"
+	case media.KindVideo:
+		return mediaType == videoType
+	default:
+		return false
+	}
+}
+
+// writeContent writes the content answer: headers, then the sniffed head and the
 // rest of the stored bytes, nothing for HEAD.
 func (a *api) writeContent(w http.ResponseWriter, r *http.Request, key canvas.Key, asset media.Asset, mediaType string, head []byte, body io.Reader) {
 	h := w.Header()

@@ -207,7 +207,7 @@ func TestMediaUploadDeclaredImageTypes(t *testing.T) {
 		{"image/bmp", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"image/jpg", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"text/plain", http.StatusBadRequest, "bad_request", ""},
-		{"video/mp4", http.StatusBadRequest, "bad_request", ""},
+		{"video/webm", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"image", http.StatusBadRequest, "bad_request", ""},
 	}
 	for _, tc := range refused {
