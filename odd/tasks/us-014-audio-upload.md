@@ -139,7 +139,7 @@ Out of scope (S1): "Mezcla, volumen por objeto, forma de onda y visualización e
 - [x] T6 S19 — cmd/backup restore E2E with a ready audio asset and its object restored byte for byte. Route: worker, test-first. Commit: `5aadf09`
 - [x] T7 S11-S19 — docs/stack.md US-014 bullet and the content-route sentence, focused checks. Route: worker. Commit: `7aa1382`
 
-- [ ] T8 S1, L8 — accept MP3 whose only extra stream is an attached picture (`disposition.attached_pic=1`), ignoring it; any other extra stream still rejected. Route: worker. Commit:
+- [x] T8 S1, L8 — accept MP3 whose only extra stream is an attached picture (`disposition.attached_pic=1`), ignoring it; any other extra stream still rejected. Route: worker. Commit: `743f10d`
 
 ## Log
 
