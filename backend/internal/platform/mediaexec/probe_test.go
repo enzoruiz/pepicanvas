@@ -477,6 +477,8 @@ func TestNormalizeProbeRejectsRotatedOrAnamorphicVideo(t *testing.T) {
 		{name: "rotated 180", extra: displayMatrix("-180"), reject: true},
 		{name: "rotated 270", extra: displayMatrix("-90"), reject: true},
 		{name: "flipped without rotation", extra: displayMatrix("0"), reject: true},
+		{name: "horizontal flip (real ffprobe)", extra: `,"tags":{},"side_data_list":[{"side_data_type":"Display Matrix","rotation":-180}]`, reject: true},
+		{name: "SAR 1:1 with empty tags (real ffprobe)", extra: `,"sample_aspect_ratio":"1:1","tags":{}`},
 		{name: "rotate tag 90", extra: `,"tags":{"rotate":"90"}`, reject: true},
 		{name: "SAR 4:3", extra: `,"sample_aspect_ratio":"4:3"`, reject: true},
 		{name: "SAR 1:2", extra: `,"sample_aspect_ratio":"1:2"`, reject: true},
