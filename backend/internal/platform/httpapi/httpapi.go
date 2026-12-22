@@ -779,7 +779,15 @@ type objectBody struct {
 	Width    int     `json:"width"`
 	Height   int     `json:"height"`
 	Rotation float64 `json:"rotation"`
-	Z        int64   `json:"z"`
+	// Aspect is the aspect an image or video object keeps through every
+	// resize; other kinds have none.
+	Aspect *aspectBody `json:"aspect,omitempty"`
+	Z      int64       `json:"z"`
+}
+
+type aspectBody struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 type canvasBody struct {
@@ -804,11 +812,15 @@ func newCanvasBody(loaded canvas.Canvas) canvasBody {
 		Objects:  make([]objectBody, 0, len(loaded.Objects)),
 	}
 	for _, o := range loaded.Objects {
-		body.Objects = append(body.Objects, objectBody{
+		object := objectBody{
 			ID: o.ID, Kind: string(o.Kind), Content: o.Content, Size: o.TextSize,
 			X: o.Transform.X, Y: o.Transform.Y, Width: o.Transform.Width, Height: o.Transform.Height,
 			Rotation: o.Transform.Rotation, Z: o.Z,
-		})
+		}
+		if o.Aspect != (canvas.Aspect{}) {
+			object.Aspect = &aspectBody{Width: o.Aspect.Width, Height: o.Aspect.Height}
+		}
+		body.Objects = append(body.Objects, object)
 	}
 	return body
 }
