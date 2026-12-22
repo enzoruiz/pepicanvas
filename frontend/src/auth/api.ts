@@ -1011,3 +1011,33 @@ export async function uploadMedia(
   }
   return { ok: false, error: "unavailable" };
 }
+
+// The object a delete removes, under the lock session that holds its lock
+// (US-010).
+export interface ObjectDeletion {
+  operationId: string;
+  lockSessionId: string;
+  objectId: string;
+}
+
+// Deletes an object permanently under its lock; nothing restores it.
+export async function deleteObject(
+  csrfToken: string,
+  tenantId: string,
+  canvasId: string,
+  deletion: ObjectDeletion,
+): Promise<MutationResult<ObjectMutation>> {
+  const { operationId, lockSessionId, objectId } = deletion;
+  return toObjectMutation(
+    await mutationCall(
+      mutationsPath(tenantId, canvasId),
+      {
+        operation_id: operationId,
+        lock_session_id: lockSessionId,
+        type: "delete_object",
+        mutation: { object_id: objectId },
+      },
+      csrfToken,
+    ),
+  );
+}

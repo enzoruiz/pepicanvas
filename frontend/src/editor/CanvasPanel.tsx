@@ -10,6 +10,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { DeletePanel } from "./DeletePanel";
 import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: the panel shows only the signed-in account's canvas.
@@ -206,6 +207,12 @@ export function CanvasPanel({
             canvasId={state.canvas.canvasId}
           />
           <TextPanel
+            session={session}
+            canvas={state.canvas}
+            selectedId={selectedId}
+            onChanged={() => setReloads((count) => count + 1)}
+          />
+          <DeletePanel
             session={session}
             canvas={state.canvas}
             selectedId={selectedId}

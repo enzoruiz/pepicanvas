@@ -11,6 +11,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { DeletePanel } from "./DeletePanel";
 import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: no server text, tenant, or canvas ID is shown.
@@ -218,6 +219,14 @@ export function ModeratedCanvases({
                   />
                   {session && (
                     <TextPanel
+                      session={session}
+                      canvas={canvas.value}
+                      selectedId={selectedId}
+                      onChanged={() => void refresh(entry)}
+                    />
+                  )}
+                  {session && (
+                    <DeletePanel
                       session={session}
                       canvas={canvas.value}
                       selectedId={selectedId}
