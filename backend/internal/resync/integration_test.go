@@ -125,7 +125,7 @@ func seedEveryKind(t *testing.T, store canvas.Store, key canvas.Key) {
 	if _, err := store.Create(context.Background(), key); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	text := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindText, Content: "hello", Transform: place})
+	text := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindText, Content: "hello", TextSize: 48, Transform: place})
 	image := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-i", Transform: place})
 	pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindVideo, Content: "asset-v", Transform: place})
 	pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindAudio, Content: "asset-a", Transform: place})
@@ -197,7 +197,11 @@ func write(t *testing.T, store canvas.Store, key canvas.Key, rng *rand.Rand, wri
 		transform := canvas.Transform{X: rng.IntN(200) - 100, Y: rng.IntN(200) - 100, Width: 1 + rng.IntN(500), Height: 1 + rng.IntN(500), Rotation: float64(rng.IntN(360))}
 		switch action {
 		case 0, 1, 2:
-			mutation = canvas.CreateObject{Kind: kinds[(step+writer)%len(kinds)], Content: fmt.Sprintf("w%d-s%d", writer, step), Transform: transform}
+			create := canvas.CreateObject{Kind: kinds[(step+writer)%len(kinds)], Content: fmt.Sprintf("w%d-s%d", writer, step), Transform: transform}
+			if create.Kind == canvas.KindText {
+				create.TextSize = 48
+			}
+			mutation = create
 		case 3:
 			mutation = canvas.SetContent{ObjectID: own[rng.IntN(len(own))], Content: fmt.Sprintf("edit-w%d-s%d", writer, step)}
 		case 4:
@@ -422,8 +426,8 @@ func TestSnapshotNeverSeesAnUncommittedMutation(t *testing.T) {
 	if _, err := tx.Exec(ctx, "UPDATE canvases SET revision = revision + 1, width = 3840, next_z = next_z + 1 WHERE tenant_id = $1 AND canvas_id = $2", key.TenantID, key.CanvasID); err != nil {
 		t.Fatalf("update canvas: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
-		VALUES ($1, $2, 'uncommitted', 'text', 'invisible', 0, 0, 1, 1, 0, 999)`, key.TenantID, key.CanvasID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
+		VALUES ($1, $2, 'uncommitted', 'text', 'invisible', 48, 0, 0, 1, 1, 0, 999)`, key.TenantID, key.CanvasID); err != nil {
 		t.Fatalf("insert object: %v", err)
 	}
 

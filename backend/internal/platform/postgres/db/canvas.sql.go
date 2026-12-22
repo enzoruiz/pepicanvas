@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bumpRevision = `-- name: BumpRevision :one
@@ -85,8 +87,8 @@ func (q *Queries) GetCanvas(ctx context.Context, arg GetCanvasParams) (GetCanvas
 }
 
 const insertObject = `-- name: InsertObject :exec
-INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertObjectParams struct {
@@ -95,6 +97,7 @@ type InsertObjectParams struct {
 	ObjectID string
 	Kind     string
 	Content  string
+	TextSize pgtype.Int2
 	X        int32
 	Y        int32
 	Width    int32
@@ -110,6 +113,7 @@ func (q *Queries) InsertObject(ctx context.Context, arg InsertObjectParams) erro
 		arg.ObjectID,
 		arg.Kind,
 		arg.Content,
+		arg.TextSize,
 		arg.X,
 		arg.Y,
 		arg.Width,
@@ -121,7 +125,7 @@ func (q *Queries) InsertObject(ctx context.Context, arg InsertObjectParams) erro
 }
 
 const listObjects = `-- name: ListObjects :many
-SELECT object_id, kind, content, x, y, width, height, rotation, z
+SELECT object_id, kind, content, text_size, x, y, width, height, rotation, z
 FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2
 ORDER BY z
@@ -136,6 +140,7 @@ type ListObjectsRow struct {
 	ObjectID string
 	Kind     string
 	Content  string
+	TextSize pgtype.Int2
 	X        int32
 	Y        int32
 	Width    int32
@@ -157,6 +162,7 @@ func (q *Queries) ListObjects(ctx context.Context, arg ListObjectsParams) ([]Lis
 			&i.ObjectID,
 			&i.Kind,
 			&i.Content,
+			&i.TextSize,
 			&i.X,
 			&i.Y,
 			&i.Width,
@@ -324,6 +330,35 @@ func (q *Queries) UpdateObjectContent(ctx context.Context, arg UpdateObjectConte
 		arg.Content,
 	)
 	return err
+}
+
+const updateObjectText = `-- name: UpdateObjectText :execrows
+UPDATE canvas_objects
+SET content = $4, text_size = $5
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3 AND kind = 'text'
+`
+
+type UpdateObjectTextParams struct {
+	TenantID string
+	CanvasID string
+	ObjectID string
+	Content  string
+	TextSize pgtype.Int2
+}
+
+// Changes nothing, and reports no row, for an object that is not text.
+func (q *Queries) UpdateObjectText(ctx context.Context, arg UpdateObjectTextParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateObjectText,
+		arg.TenantID,
+		arg.CanvasID,
+		arg.ObjectID,
+		arg.Content,
+		arg.TextSize,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateObjectTransform = `-- name: UpdateObjectTransform :exec

@@ -50,6 +50,7 @@ const (
 	kindSetDimensions = "set_dimensions"
 	kindCreateObject  = "create_object"
 	kindSetContent    = "set_content"
+	kindSetText       = "set_text"
 	kindSetTransform  = "set_transform"
 	kindDeleteObject  = "delete_object"
 )
@@ -61,6 +62,8 @@ type wireMutation struct {
 	ObjectID string      `json:"object_id,omitempty"`
 	Kind     canvas.Kind `json:"kind,omitempty"`
 	Content  string      `json:"content,omitempty"`
+	// TextSize is set for a text create_object and for set_text.
+	TextSize int `json:"text_size,omitempty"`
 	// Transform is set for create_object and set_transform.
 	Transform *wireTransform `json:"transform,omitempty"`
 }
@@ -92,9 +95,11 @@ func EncodeMutation(mutation canvas.Mutation) (string, []byte, error) {
 	case canvas.SetDimensions:
 		kind, wire = kindSetDimensions, wireMutation{Width: m.Dimensions.Width, Height: m.Dimensions.Height}
 	case canvas.CreateObject:
-		kind, wire = kindCreateObject, wireMutation{Kind: m.Kind, Content: m.Content, Transform: toWire(m.Transform)}
+		kind, wire = kindCreateObject, wireMutation{Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: toWire(m.Transform)}
 	case canvas.SetContent:
 		kind, wire = kindSetContent, wireMutation{ObjectID: m.ObjectID, Content: m.Content}
+	case canvas.SetText:
+		kind, wire = kindSetText, wireMutation{ObjectID: m.ObjectID, Content: m.Content, TextSize: m.Size}
 	case canvas.SetTransform:
 		kind, wire = kindSetTransform, wireMutation{ObjectID: m.ObjectID, Transform: toWire(m.Transform)}
 	case canvas.DeleteObject:
@@ -126,9 +131,11 @@ func DecodeMutation(kind string, payload []byte) (canvas.Mutation, error) {
 	case kindSetDimensions:
 		mutation = canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: wire.Width, Height: wire.Height}}
 	case kindCreateObject:
-		mutation = canvas.CreateObject{Kind: wire.Kind, Content: wire.Content, Transform: wire.Transform.transform()}
+		mutation = canvas.CreateObject{Kind: wire.Kind, Content: wire.Content, TextSize: wire.TextSize, Transform: wire.Transform.transform()}
 	case kindSetContent:
 		mutation = canvas.SetContent{ObjectID: wire.ObjectID, Content: wire.Content}
+	case kindSetText:
+		mutation = canvas.SetText{ObjectID: wire.ObjectID, Content: wire.Content, Size: wire.TextSize}
 	case kindSetTransform:
 		mutation = canvas.SetTransform{ObjectID: wire.ObjectID, Transform: wire.Transform.transform()}
 	case kindDeleteObject:

@@ -7,9 +7,11 @@ import {
   mediaContentUrl,
   type Membership,
   type Result,
+  type Session,
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: no server text, tenant, or canvas ID is shown.
 const listUnavailableMessage =
@@ -38,6 +40,9 @@ type State =
   | { kind: "unavailable" };
 
 interface ModeratedCanvasesProps {
+  // The signed-in session, which may edit the text of a moderated canvas
+  // (US-008); without one every canvas is read-only.
+  session?: Session;
   // A new value loads the list again, for example after an acceptance.
   refreshKey?: number;
   // Reports how many moderated canvases were listed.
@@ -49,17 +54,24 @@ function sameCanvas(a: Membership, b: Membership) {
 }
 
 // The canvases the account moderates (US-005 S17). Each one is read through
-// the tenant route, which reauthorizes the membership on every read, and is
-// shown read-only: owner settings stay in the owner's panels. A read refused
+// the tenant route, which reauthorizes the membership on every read. Owner
+// settings stay in the owner's panels; a moderator may edit text objects,
+// and a confirmed text mutation refreshes that canvas. A read refused
 // with forbidden means the access ended (US-006): the canvas's data is
 // dropped at once, the list is read again, and only a fixed reason remains.
 // Nothing is kept across reloads.
 export function ModeratedCanvases({
+  session,
   refreshKey = 0,
   onListed,
 }: ModeratedCanvasesProps) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [ended, setEnded] = useState(false);
+  // The object selected on one moderated canvas; selecting takes no lock.
+  const [selected, setSelected] = useState<{
+    key: string;
+    objectId: string;
+  } | null>(null);
   // Bumped when a refused read asks for the list again.
   const [reloads, setReloads] = useState(0);
   // Set by a refused refresh, so the reload it asks for keeps the reason.
@@ -171,11 +183,11 @@ export function ModeratedCanvases({
       {state.kind === "ready" &&
         state.entries.map((entry) => {
           const { membership, canvas } = entry;
+          const key = `${membership.tenantId}/${membership.canvasId}`;
+          const selectedId =
+            selected?.key === key ? selected.objectId : undefined;
           return (
-            <article
-              key={`${membership.tenantId}/${membership.canvasId}`}
-              aria-label="Moderated canvas"
-            >
+            <article key={key} aria-label="Moderated canvas">
               {canvas.ok ? (
                 <>
                   <p>
@@ -193,12 +205,25 @@ export function ModeratedCanvases({
                           content,
                         )
                       }
+                      selectedId={session && selectedId}
+                      onSelect={
+                        session &&
+                        ((objectId) => setSelected({ key, objectId }))
+                      }
                     />
                   </div>
                   <LockOwners
                     tenantId={canvas.value.tenantId}
                     canvasId={canvas.value.canvasId}
                   />
+                  {session && (
+                    <TextPanel
+                      session={session}
+                      canvas={canvas.value}
+                      selectedId={selectedId}
+                      onChanged={() => void refresh(entry)}
+                    />
+                  )}
                 </>
               ) : (
                 <p role="alert">{canvasUnavailableMessage}</p>

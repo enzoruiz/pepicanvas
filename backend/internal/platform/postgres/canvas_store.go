@@ -108,9 +108,10 @@ func (s *CanvasStore) Load(ctx context.Context, key canvas.Key) (canvas.Canvas, 
 		}
 		for _, object := range objects {
 			loaded.Objects = append(loaded.Objects, canvas.Object{
-				ID:      object.ObjectID,
-				Kind:    canvas.Kind(object.Kind),
-				Content: object.Content,
+				ID:       object.ObjectID,
+				Kind:     canvas.Kind(object.Kind),
+				Content:  object.Content,
+				TextSize: int(object.TextSize.Int16),
 				Transform: canvas.Transform{
 					X: int(object.X), Y: int(object.Y),
 					Width: int(object.Width), Height: int(object.Height),
@@ -270,6 +271,23 @@ func mutate(ctx context.Context, q *db.Queries, key canvas.Key, mutation canvas.
 		revision, err := q.BumpRevision(ctx, db.BumpRevisionParams{TenantID: tenant, CanvasID: canvasID})
 		return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, err
 
+	case canvas.SetText:
+		if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
+			return canvas.Result{}, err
+		}
+		updated, err := q.UpdateObjectText(ctx, db.UpdateObjectTextParams{
+			TenantID: tenant, CanvasID: canvasID, ObjectID: m.ObjectID,
+			Content: m.Content, TextSize: textSize(m.Size),
+		})
+		if err != nil {
+			return canvas.Result{}, err
+		}
+		if updated == 0 {
+			return canvas.Result{}, fmt.Errorf("%w: only text objects have text", canvas.ErrInvalid)
+		}
+		revision, err := q.BumpRevision(ctx, db.BumpRevisionParams{TenantID: tenant, CanvasID: canvasID})
+		return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, err
+
 	case canvas.SetTransform:
 		if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
 			return canvas.Result{}, err
@@ -311,11 +329,17 @@ func createObject(ctx context.Context, q *db.Queries, key canvas.Key, id string,
 	t := m.Transform
 	err = q.InsertObject(ctx, db.InsertObjectParams{
 		TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: id,
-		Kind: string(m.Kind), Content: m.Content,
+		Kind: string(m.Kind), Content: m.Content, TextSize: textSize(m.TextSize),
 		X: int32(t.X), Y: int32(t.Y), Width: int32(t.Width), Height: int32(t.Height),
 		Rotation: t.Rotation, Z: top.Z,
 	})
 	return canvas.Result{Revision: top.Revision, ObjectID: id, Z: top.Z}, err
+}
+
+// textSize stores the size of a text object and NULL for any other kind,
+// whose size is zero.
+func textSize(size int) pgtype.Int2 {
+	return pgtype.Int2{Int16: int16(size), Valid: size != 0}
 }
 
 // insertMutationRecord writes the outbox record of a committed mutation, in

@@ -5,6 +5,7 @@ import {
   acceptInvitation,
   activate,
   createInvitation,
+  createText,
   deactivate,
   generateInvitationToken,
   getMediaUsage,
@@ -18,6 +19,7 @@ import {
   revokeInvitation,
   revokeMember,
   setDimensions,
+  setText,
   uploadMedia,
 } from "./api";
 
@@ -126,6 +128,27 @@ describe("getOwnCanvas", () => {
     expect(calls[0]).toMatchObject({ method: "GET", path: "/api/canvas" });
   });
 
+  // S6: the confirmed text size comes back with the snapshot.
+  it("reads the size of a text object", async () => {
+    replies.push(
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 7,
+        objects: [{ ...textObject, content: "a\nb", size: 200 }],
+      }),
+    );
+
+    const result = await getOwnCanvas();
+    expect(result.ok && result.value.objects[0]).toEqual({
+      ...textObject,
+      content: "a\nb",
+      size: 200,
+    });
+  });
+
   it("reports forbidden for an account that is not active", async () => {
     replies.push(json(403, { error: "forbidden" }));
 
@@ -162,6 +185,9 @@ describe("getOwnCanvas", () => {
     ["a fractional height", { objects: [{ ...textObject, height: 0.5 }] }],
     ["a string rotation", { objects: [{ ...textObject, rotation: "12" }] }],
     ["a fractional z", { objects: [{ ...textObject, z: 0.5 }] }],
+    ["a fractional size", { objects: [{ ...textObject, size: 12.5 }] }],
+    ["a string size", { objects: [{ ...textObject, size: "48" }] }],
+    ["a null size", { objects: [{ ...textObject, size: null }] }],
     ["a fractional canvas width", { width: 1920.5 }],
     ["no tenant", { tenant_id: undefined }],
     ["a numeric tenant", { tenant_id: 1 }],
@@ -245,6 +271,181 @@ describe("setDimensions", () => {
     { canvas_id: canvasId, width: 320, height: 180 },
   ])("rejects a malformed answer %o", async (body) => {
     replies.push(json(200, body));
+
+    expect(
+      await setDimensions("csrf", tenantId, canvasId, "op", 320, 180),
+    ).toEqual({ ok: false, error: "unavailable" });
+  });
+});
+
+const mutationsPath = `/api/tenants/${tenantId}/canvases/${canvasId}/objects/mutations`;
+const confirmed = { revision: 9, object_id: "obj-9", z: 4 };
+
+describe("createText", () => {
+  const input = {
+    operationId: "operation-id-0001",
+    content: "Line one\nLine two",
+    size: 48,
+    x: 40,
+    y: 40,
+    width: 300,
+    height: 120,
+  };
+
+  it("posts a create_text mutation with the CSRF token", async () => {
+    replies.push(json(200, confirmed));
+
+    expect(await createText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: true,
+      value: { revision: 9, objectId: "obj-9", z: 4 },
+    });
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: mutationsPath,
+        headers: { "X-CSRF-Token": "csrf", "Content-Type": "application/json" },
+        body: {
+          operation_id: "operation-id-0001",
+          type: "create_text",
+          mutation: {
+            content: "Line one\nLine two",
+            size: 48,
+            x: 40,
+            y: 40,
+            width: 300,
+            height: 120,
+          },
+        },
+        raw: undefined,
+      },
+    ]);
+  });
+
+  it("encodes the tenant and canvas IDs", async () => {
+    replies.push(json(200, confirmed));
+
+    await createText("csrf", "a/b", "c?d", input);
+
+    expect(calls[0].path).toBe(
+      "/api/tenants/a%2Fb/canvases/c%3Fd/objects/mutations",
+    );
+  });
+
+  it.each([
+    ["bad_request", 400],
+    ["forbidden", 403],
+    ["conflict", 409],
+    ["unauthorized", 401],
+    ["subscription_inactive", 403],
+    ["rate_limited", 429],
+  ])("knows %s", async (code, status) => {
+    replies.push(json(status, { error: code, detail: "other tenant" }));
+
+    expect(await createText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: code,
+    });
+  });
+
+  it.each([
+    json(500, { error: "internal" }),
+    json(502, undefined),
+    json(400, { error: "something_new" }),
+    "network-error" as const,
+  ])("reports %o as unavailable", async (reply) => {
+    replies.push(reply);
+
+    expect(await createText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: "unavailable",
+    });
+  });
+
+  it.each([
+    { object_id: "obj-9", z: 4 },
+    { revision: 9, z: 4 },
+    { revision: 9, object_id: "", z: 4 },
+    { revision: 9, object_id: "obj-9", z: 4.5 },
+    { revision: "9", object_id: "obj-9", z: 4 },
+  ])("rejects a malformed answer %o", async (body) => {
+    replies.push(json(200, body));
+
+    expect(await createText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: "unavailable",
+    });
+  });
+});
+
+describe("setText", () => {
+  const input = {
+    operationId: "operation-id-0002",
+    lockSessionId: "pls-1",
+    objectId: "obj-9",
+    content: "Edited\n\ntext",
+    size: 12,
+  };
+
+  it("posts a set_text mutation under the lock session", async () => {
+    replies.push(json(200, confirmed));
+
+    expect(await setText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: true,
+      value: { revision: 9, objectId: "obj-9", z: 4 },
+    });
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: mutationsPath,
+        headers: { "X-CSRF-Token": "csrf", "Content-Type": "application/json" },
+        body: {
+          operation_id: "operation-id-0002",
+          lock_session_id: "pls-1",
+          type: "set_text",
+          mutation: {
+            object_id: "obj-9",
+            content: "Edited\n\ntext",
+            size: 12,
+          },
+        },
+        raw: undefined,
+      },
+    ]);
+  });
+
+  it.each([
+    ["bad_request", 400],
+    ["forbidden", 403],
+    ["conflict", 409],
+    ["not_lock_holder", 409],
+    ["lock_session_gone", 410],
+  ])("knows %s", async (code, status) => {
+    replies.push(json(status, { error: code, object_id: "other" }));
+
+    expect(await setText("csrf", tenantId, canvasId, input)).toEqual({
+      ok: false,
+      error: code,
+    });
+  });
+
+  it.each([json(500, { error: "internal" }), "network-error" as const])(
+    "reports %o as unavailable",
+    async (reply) => {
+      replies.push(reply);
+
+      expect(await setText("csrf", tenantId, canvasId, input)).toEqual({
+        ok: false,
+        error: "unavailable",
+      });
+    },
+  );
+});
+
+describe("lock codes outside object mutations", () => {
+  // The lock codes belong to the mutation route; other routes keep them
+  // unknown.
+  it("reports not_lock_holder from setDimensions as unavailable", async () => {
+    replies.push(json(409, { error: "not_lock_holder" }));
 
     expect(
       await setDimensions("csrf", tenantId, canvasId, "op", 320, 180),

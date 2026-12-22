@@ -50,11 +50,12 @@ func commitEveryKind(t *testing.T, store canvas.Store, key canvas.Key) {
 		t.Fatalf("Create(%v): %v", key, err)
 	}
 	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1", CorrelationID: "corr-1"},
-		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}})
+		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-2", CorrelationID: "corr-2"}, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-3", CorrelationID: "corr-3"}, canvas.SetContent{ObjectID: created.ObjectID, Content: "twice"})
-	mustCommit(t, store, key, canvas.Operation{ID: "op-4", CorrelationID: "corr-4"}, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: 3, Width: 5, Height: 5}})
-	mustCommit(t, store, key, canvas.Operation{ID: "op-5", CorrelationID: "corr-5"}, canvas.DeleteObject{ObjectID: created.ObjectID})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-4", CorrelationID: "corr-4"}, canvas.SetText{ObjectID: created.ObjectID, Content: "edited\ntext", Size: 120})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-5", CorrelationID: "corr-5"}, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: 3, Width: 5, Height: 5}})
+	mustCommit(t, store, key, canvas.Operation{ID: "op-6", CorrelationID: "corr-6"}, canvas.DeleteObject{ObjectID: created.ObjectID})
 }
 
 func mustStats(t *testing.T, events *postgres.OutboxStore, tenantID string) outbox.Stats {
@@ -136,8 +137,8 @@ func TestCrashBetweenCommitAndPublishIsDeliveredAfterRestart(t *testing.T) {
 	}
 	now.Advance(5 * time.Second)
 	stats := mustStats(t, events, key.TenantID)
-	if stats.Pending != 5 || !stats.OldestPending.Equal(t0) || stats.Age(now.Now()) != 5*time.Second {
-		t.Fatalf("Stats before restart = %+v age %v, want 5 pending since %v, age 5s", stats, stats.Age(now.Now()), t0)
+	if stats.Pending != 6 || !stats.OldestPending.Equal(t0) || stats.Age(now.Now()) != 5*time.Second {
+		t.Fatalf("Stats before restart = %+v age %v, want 6 pending since %v, age 5s", stats, stats.Age(now.Now()), t0)
 	}
 	pool.Close()
 
@@ -147,18 +148,29 @@ func TestCrashBetweenCommitAndPublishIsDeliveredAfterRestart(t *testing.T) {
 	publisher := start(t, outbox.Config{Store: events, Sink: outbox.NewHubSink(hub), Now: now.Now, PollInterval: 10 * time.Millisecond})
 	// The publisher settles a record before it counts it, so wait for both.
 	eventually(t, "every record to settle and be counted", func() bool {
-		return mustStats(t, events, key.TenantID).Pending == 0 && publisher.Counters().Delivered == 5
+		return mustStats(t, events, key.TenantID).Pending == 0 && publisher.Counters().Delivered == 6
 	})
 
 	delivered := hubEvents(t, hub, key)
-	assertDeliveredInOrder(t, delivered, 1, 5)
+	assertDeliveredInOrder(t, delivered, 1, 6)
 	for i, event := range delivered {
 		if want := fmt.Sprintf("corr-%d", i+1); event.CorrelationID != want {
 			t.Fatalf("event %d correlation = %q, want %q", i, event.CorrelationID, want)
 		}
 	}
-	if counters := publisher.Counters(); counters.Delivered != 5 || counters.Rejected != 0 {
-		t.Fatalf("Counters = %+v, want 5 delivered", counters)
+	// The text edit reaches the hub with its content, line break and size.
+	var edit struct {
+		Kind     string          `json:"kind"`
+		Mutation json.RawMessage `json:"mutation"`
+	}
+	if err := json.Unmarshal(delivered[3].Payload, &edit); err != nil {
+		t.Fatalf("text edit payload %s: %v", delivered[3].Payload, err)
+	}
+	if mutation, err := outbox.DecodeMutation(edit.Kind, edit.Mutation); err != nil || mutation != (canvas.SetText{ObjectID: delivered[3].ObjectID, Content: "edited\ntext", Size: 120}) {
+		t.Fatalf("text edit delivered as %s %s (%v), want set_text with its content and size", edit.Kind, edit.Mutation, err)
+	}
+	if counters := publisher.Counters(); counters.Delivered != 6 || counters.Rejected != 0 {
+		t.Fatalf("Counters = %+v, want 6 delivered", counters)
 	}
 	if stats := mustStats(t, events, key.TenantID); stats.Pending != 0 || stats.Age(now.Now()) != 0 {
 		t.Fatalf("Stats after delivery = %+v", stats)
@@ -178,7 +190,7 @@ func TestCrashDuringPublishDeliversTheRestAfterRestart(t *testing.T) {
 	if _, err := store.Create(context.Background(), key); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1"}, canvas.CreateObject{Kind: canvas.KindText, Content: "0", Transform: canvas.Transform{Width: 1, Height: 1}})
+	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1"}, canvas.CreateObject{Kind: canvas.KindText, Content: "0", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	for i := 2; i <= 6; i++ {
 		mustCommit(t, store, key, canvas.Operation{ID: fmt.Sprintf("op-%d", i)}, canvas.SetContent{ObjectID: created.ObjectID, Content: fmt.Sprint(i)})
 	}
@@ -237,7 +249,7 @@ func TestFailureBeforeCommitPublishesNothing(t *testing.T) {
 		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_outbox_commit();`); err != nil {
 		t.Fatalf("install commit fault: %v", err)
 	}
-	lost := canvas.CreateObject{Kind: canvas.KindText, Content: "lost", Transform: canvas.Transform{Width: 1, Height: 1}}
+	lost := canvas.CreateObject{Kind: canvas.KindText, Content: "lost", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}}
 	if _, err := store.Apply(ctx, key, canvas.Operation{ID: "op-1"}, lost); err == nil || !strings.Contains(err.Error(), "injected commit failure") {
 		t.Fatalf("Apply with a commit fault = %v, want the injected failure", err)
 	}
@@ -254,7 +266,7 @@ func TestFailureBeforeCommitPublishesNothing(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DROP TRIGGER fail_outbox_commit ON canvas_outbox`); err != nil {
 		t.Fatalf("remove commit fault: %v", err)
 	}
-	kept := mustCommit(t, store, key, canvas.Operation{ID: "op-2"}, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", Transform: canvas.Transform{Width: 1, Height: 1}})
+	kept := mustCommit(t, store, key, canvas.Operation{ID: "op-2"}, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	eventually(t, "the committed record to settle", func() bool { return mustStats(t, events, key.TenantID).Pending == 0 })
 	// The publisher delivers in revision order, so only the committed record
 	// can have reached the hub.
@@ -303,7 +315,7 @@ func TestConcurrentTenantsReceiveOnlyTheirOwnEvents(t *testing.T) {
 		for i := range perTenant {
 			wg.Go(func() {
 				operation := canvas.Operation{ID: fmt.Sprintf("op-%d", i), CorrelationID: fmt.Sprintf("%s-%d", key.TenantID, i)}
-				result, err := store.Apply(ctx, key, operation, canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: canvas.Transform{Width: 1, Height: 1}})
+				result, err := store.Apply(ctx, key, operation, canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 				if err != nil {
 					t.Errorf("Apply(%v): %v", key, err)
 					return

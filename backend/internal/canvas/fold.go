@@ -16,7 +16,7 @@ func Fold(c Canvas, mutation Mutation, result Result) (Canvas, error) {
 		return Canvas{}, fmt.Errorf("%w: revision %d does not follow %d", ErrInvalid, result.Revision, c.Revision)
 	}
 	switch mutation.(type) {
-	case SetDimensions, CreateObject, SetContent, SetTransform, DeleteObject:
+	case SetDimensions, CreateObject, SetContent, SetText, SetTransform, DeleteObject:
 	default:
 		return Canvas{}, fmt.Errorf("%w: unsupported mutation %T", ErrInvalid, mutation)
 	}
@@ -42,13 +42,19 @@ func Fold(c Canvas, mutation Mutation, result Result) (Canvas, error) {
 		if err := freeZ(next.Objects, "", result.Z); err != nil {
 			return Canvas{}, err
 		}
-		next.Objects = append(next.Objects, Object{ID: result.ObjectID, Kind: m.Kind, Content: m.Content, Transform: m.Transform, Z: result.Z})
+		next.Objects = append(next.Objects, Object{ID: result.ObjectID, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Z: result.Z})
 	case SetContent:
 		i := index(next.Objects, m.ObjectID)
 		if i < 0 {
 			return Canvas{}, fmt.Errorf("%w: unknown object", ErrInvalid)
 		}
 		next.Objects[i].Content = m.Content
+	case SetText:
+		i := index(next.Objects, m.ObjectID)
+		if i < 0 || next.Objects[i].Kind != KindText {
+			return Canvas{}, fmt.Errorf("%w: unknown text object", ErrInvalid)
+		}
+		next.Objects[i].Content, next.Objects[i].TextSize = m.Content, m.Size
 	case SetTransform:
 		i := index(next.Objects, m.ObjectID)
 		if i < 0 {
@@ -73,6 +79,8 @@ func Fold(c Canvas, mutation Mutation, result Result) (Canvas, error) {
 func objectOf(mutation Mutation) string {
 	switch m := mutation.(type) {
 	case SetContent:
+		return m.ObjectID
+	case SetText:
 		return m.ObjectID
 	case SetTransform:
 		return m.ObjectID

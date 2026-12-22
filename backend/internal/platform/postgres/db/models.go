@@ -55,6 +55,7 @@ type CanvasObject struct {
 	Height   int32
 	Rotation float64
 	Z        int64
+	TextSize pgtype.Int2
 }
 
 type CanvasOperation struct {

@@ -671,8 +671,8 @@ func TestOperatorDeactivatesAndReactivatesAcrossRestart(t *testing.T) {
 	}
 	// S5: the canvas keeps its objects through deactivation.
 	seed(t, dsn,
-		"INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z) VALUES ('"+
-			a["tenant_id"].(string)+"', '"+a["canvas_id"].(string)+"', 'obj-1', 'text', 'kept', 5, 6, 100, 40, 0, 1)",
+		"INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z) VALUES ('"+
+			a["tenant_id"].(string)+"', '"+a["canvas_id"].(string)+"', 'obj-1', 'text', 'kept', 48, 5, 6, 100, 40, 0, 1)",
 		"UPDATE canvases SET revision = 1, next_z = 2 WHERE tenant_id = '"+a["tenant_id"].(string)+"'",
 	)
 	alicePath := "/api/tenants/" + a["tenant_id"].(string) + "/canvases/" + a["canvas_id"].(string)

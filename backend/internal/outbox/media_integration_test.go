@@ -75,7 +75,7 @@ func TestMediaUsageCommittedBeforeACrashIsDeliveredOnceAfterRestart(t *testing.T
 		t.Fatalf("Create: %v", err)
 	}
 	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1", CorrelationID: "corr-1"},
-		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}})
+		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 	reserved := mustApplyMedia(t, mediaStore, key, media.Operation{ID: "mop-1", CorrelationID: "corr-media-1"}, media.Reserve{DeclaredBytes: 4000})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-2", CorrelationID: "corr-2"}, canvas.SetContent{ObjectID: created.ObjectID, Content: "again"})
 	completed := mustApplyMedia(t, mediaStore, key, media.Operation{ID: "mop-2", CorrelationID: "corr-media-2"},

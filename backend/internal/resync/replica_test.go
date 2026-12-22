@@ -34,11 +34,11 @@ func newHistory(t *testing.T, key canvas.Key, n int) *history {
 		result := canvas.Result{Revision: current.Revision + 1}
 		switch {
 		case len(current.Objects) < 2 || i%5 == 0:
-			kind := canvas.KindText
+			kind, size := canvas.KindText, 48
 			if i%2 == 0 {
-				kind = canvas.KindVideo
+				kind, size = canvas.KindVideo, 0
 			}
-			mutation = canvas.CreateObject{Kind: kind, Content: fmt.Sprintf("content-%d", i), Transform: place}
+			mutation = canvas.CreateObject{Kind: kind, Content: fmt.Sprintf("content-%d", i), TextSize: size, Transform: place}
 			result.ObjectID, result.Z = fmt.Sprintf("obj-%d", i), nextZ
 			nextZ++
 		case i%5 == 1:
@@ -312,7 +312,7 @@ func TestBufferIsBounded(t *testing.T) {
 
 func TestSnapshotsCarryOnlyStoppedMedia(t *testing.T) {
 	state := canvas.Canvas{Key: keyA, Dimensions: canvas.DefaultDimensions, Revision: 6, Objects: []canvas.Object{
-		{ID: "text", Kind: canvas.KindText, Content: "t", Transform: place, Z: 1},
+		{ID: "text", Kind: canvas.KindText, Content: "t", TextSize: 48, Transform: place, Z: 1},
 		{ID: "image", Kind: canvas.KindImage, Content: "i", Transform: place, Z: 2},
 		{ID: "video", Kind: canvas.KindVideo, Content: "v", Transform: place, Z: 3},
 		{ID: "audio", Kind: canvas.KindAudio, Content: "a", Transform: place, Z: 4},
