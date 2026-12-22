@@ -430,10 +430,10 @@ INSERT INTO tenants (tenant_id, subscription_status, owner_account_id, canvas_id
   ('t1', 'active', '`+accountOne+`', 'c1'), ('t2', 'active', '`+accountTwo+`', 'c1');
 INSERT INTO memberships (tenant_id, account_id, role) VALUES ('t1', '`+accountOne+`', 'owner'), ('t2', '`+accountTwo+`', 'owner');
 INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 2, 3), ('t2', 'c1', 1280, 720, 1, 2);
-INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z) VALUES
-  ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1),
-  ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 200, 100, 12.5, 2),
-  ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1);
+INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z, text_size) VALUES
+  ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1, 48),
+  ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 200, 100, 12.5, 2, NULL),
+  ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1, NULL);
 INSERT INTO media_usage (tenant_id, canvas_id, used_bytes, reserved_bytes, version) VALUES
   ('t1', 'c1', 300, 50, 1), ('t2', 'c1', 10, 0, 0);
 INSERT INTO media_assets (tenant_id, canvas_id, asset_id, state, kind, declared_bytes, storage_key, reserved_at, state_changed_at) VALUES
