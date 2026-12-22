@@ -76,3 +76,34 @@ func TestMutationCodecRejectsMalformedInput(t *testing.T) {
 		}
 	}
 }
+
+// US-009 (L10, risk 3): a create_object record written before aspects
+// existed decodes with a zero Aspect; folding it keeps its creation size as
+// the aspect, and a proportional transform folds on top.
+func TestMutationCodecDecodesARecordWithoutAnAspect(t *testing.T) {
+	old := []byte(`{"kind":"image","content":"ref","transform":{"x":0,"y":0,"w":640,"h":360,"rotation":0}}`)
+	decoded, err := outbox.DecodeMutation("create_object", old)
+	if err != nil {
+		t.Fatalf("DecodeMutation: %v", err)
+	}
+	want := canvas.CreateObject{Kind: canvas.KindImage, Content: "ref", Transform: canvas.Transform{Width: 640, Height: 360}}
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("decoded = %#v, want %#v", decoded, want)
+	}
+	state := canvas.Canvas{Key: canvas.Key{TenantID: "t", CanvasID: "c"}, Dimensions: canvas.DefaultDimensions, Objects: []canvas.Object{}}
+	state, err = canvas.Fold(state, decoded, canvas.Result{Revision: 1, ObjectID: "obj-1", Z: 1})
+	if err != nil {
+		t.Fatalf("Fold(create): %v", err)
+	}
+	if got := state.Objects[0].Aspect; got != (canvas.Aspect{Width: 640, Height: 360}) {
+		t.Fatalf("folded aspect = %+v, want 640x360", got)
+	}
+	moved := canvas.SetTransform{ObjectID: "obj-1", Transform: canvas.Transform{Width: 320, Height: 180}}
+	state, err = canvas.Fold(state, moved, canvas.Result{Revision: 2, ObjectID: "obj-1", Z: 2})
+	if err != nil {
+		t.Fatalf("Fold(transform): %v", err)
+	}
+	if o := state.Objects[0]; o.Transform != moved.Transform || o.Z != 2 {
+		t.Fatalf("transformed object = %+v", o)
+	}
+}

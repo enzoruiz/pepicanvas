@@ -83,7 +83,9 @@ export function validatePlacement(
   const y = whole(input.y, -maxCoordinate, maxCoordinate);
   const width = whole(input.width, 1, maxSize);
   const height = whole(input.height, 1, maxSize);
-  const degrees = input.rotation.trim() === "" ? NaN : Number(input.rotation);
+  // Plain decimal degrees only: Number() would also read "0x10" or "1e2".
+  const rotation = input.rotation.trim();
+  const degrees = /^-?\d+(\.\d+)?$/.test(rotation) ? Number(rotation) : NaN;
   const errors = [
     ...(x === undefined ? [positionMessage("X")] : []),
     ...(y === undefined ? [positionMessage("Y")] : []),

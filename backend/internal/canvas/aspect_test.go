@@ -2,6 +2,7 @@ package canvas_test
 
 import (
 	"errors"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/canvas"
@@ -150,5 +151,50 @@ func TestFoldTransformKeepsTheAspectOfMedia(t *testing.T) {
 	}
 	if got := created.Objects[2].Aspect; got != (canvas.Aspect{Width: 640, Height: 360}) {
 		t.Fatalf("created video aspect = %+v, want its creation size", got)
+	}
+}
+
+// US-009 S8 (L10): an object Fit places from its natural size keeps that
+// size as its aspect, in every area, so an upload's object can always be
+// transformed proportionally.
+func TestFitKeepsTheNaturalAspect(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 22))
+	areas := []canvas.Dimensions{{Width: 1920, Height: 1080}, {Width: 1, Height: 1}, {Width: 32768, Height: 1}, {Width: 1, Height: 32768}}
+	for range 20000 {
+		w, h := 1+rng.IntN(canvas.MaxObjectSize), 1+rng.IntN(canvas.MaxObjectSize)
+		for _, area := range areas {
+			placed := canvas.Fit(area, w, h)
+			if !(canvas.Aspect{Width: w, Height: h}).Keeps(placed.Width, placed.Height) {
+				t.Fatalf("Fit(%v, %d, %d) = %dx%d breaks the aspect", area, w, h, placed.Width, placed.Height)
+			}
+		}
+	}
+}
+
+// US-009 S8 (L10): the rounding table shared with the editor's
+// transformRules.test.ts.
+func TestAspectRoundingTable(t *testing.T) {
+	wide, tall := canvas.Aspect{Width: 1920, Height: 1080}, canvas.Aspect{Width: 1080, Height: 1920}
+	for _, c := range []struct {
+		aspect        canvas.Aspect
+		width, height int
+		keeps         bool
+	}{
+		{wide, 2, 1, true},
+		{wide, 3, 1, false},
+		{wide, 32768, 18432, true},
+		{tall, 304, 540, true},
+	} {
+		if got := c.aspect.Keeps(c.width, c.height); got != c.keeps {
+			t.Errorf("%+v.Keeps(%d, %d) = %v, want %v", c.aspect, c.width, c.height, got, c.keeps)
+		}
+	}
+	for _, c := range []struct {
+		aspect        canvas.Aspect
+		width, height int
+	}{{wide, 2, 1}, {wide, 3, 2}, {wide, 32768, 18432}, {tall, 304, 540}} {
+		if got := c.aspect.HeightFor(c.width); got != c.height {
+			t.Errorf("%+v.HeightFor(%d) = %d, want %d", c.aspect, c.width, got, c.height)
+		}
 	}
 }

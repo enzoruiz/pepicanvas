@@ -40,6 +40,25 @@ describe("aspect", () => {
     expect(keepsAspect(wide, 100, 100)).toBe(false);
   });
 
+  // L10: the rounding table shared with the server's aspect_test.go.
+  it.each([
+    [wide, 2, 1, true],
+    [wide, 3, 1, false],
+    [wide, 32768, 18432, true],
+    [tall, 304, 540, true],
+  ])("%o keeps %d x %d: %s", (aspect, width, height, keeps) => {
+    expect(keepsAspect(aspect, width, height)).toBe(keeps);
+  });
+
+  it.each([
+    [wide, 2, 1],
+    [wide, 3, 2],
+    [wide, 32768, 18432],
+    [tall, 304, 540],
+  ])("%o derives the height of width %d as %d", (aspect, width, height) => {
+    expect(heightFor(aspect, width)).toBe(height);
+  });
+
   it("keeps any size without an aspect", () => {
     expect(keepsAspect(undefined, 7, 300)).toBe(true);
   });
@@ -66,6 +85,15 @@ describe("validatePlacement", () => {
     height: "360",
     rotation: "-90",
   };
+
+  it.each([
+    ["12.5", 12.5],
+    ["-0.25", 359.75],
+    [" 90 ", 90],
+  ])("accepts the decimal rotation %s", (rotation, normalized) => {
+    const check = validatePlacement({ ...valid, rotation }, undefined);
+    expect(check.ok && check.placement.rotation).toBe(normalized);
+  });
 
   it("accepts whole positions and sizes and normalizes the rotation", () => {
     expect(validatePlacement(valid, undefined)).toEqual({
@@ -102,6 +130,26 @@ describe("validatePlacement", () => {
     [
       "a text rotation",
       { rotation: "a lot" },
+      "Rotation must be a number of degrees.",
+    ],
+    [
+      "a hexadecimal rotation",
+      { rotation: "0x10" },
+      "Rotation must be a number of degrees.",
+    ],
+    [
+      "a exponent rotation",
+      { rotation: "1e2" },
+      "Rotation must be a number of degrees.",
+    ],
+    [
+      "a bare dot rotation",
+      { rotation: "." },
+      "Rotation must be a number of degrees.",
+    ],
+    [
+      "a Infinity rotation",
+      { rotation: "Infinity" },
       "Rotation must be a number of degrees.",
     ],
   ])("rejects %s", (_, change, message) => {

@@ -598,3 +598,48 @@ func TestPostgresTransformIsTracedToPostgres(t *testing.T) {
 		}
 	}
 }
+
+// US-009 S10 (L10, risk 2): a stretched size for an object missing from the
+// canvas, or for another tenant's object ID, is the forbidden answer, never
+// a bad request that would tell the object apart; nothing changes. S14: a
+// transform refused as a bad request retains nothing, so the same operation
+// ID with a valid size then commits.
+func TestPostgresStretchedTransformOfAMissingObjectIsForbidden(t *testing.T) {
+	p := openPGEnv(t, pgtest.Start(t))
+	p.withLocks()
+	op := p.operator("operator@example.com")
+	alice := p.streamer(op, "alice1", "alice@example.com")
+	carol := p.streamer(op, "carol1", "carol@example.com")
+	box := canvas.Transform{Width: 1920, Height: 1080}
+	image := p.seedMedia(alice, "op-pg-tf-ghost-0", canvas.KindImage, box, landscape)
+	start := placed{image, box, 1}
+	aliceLock := p.lockObject(alice.signedIn, alice.path, "op-pg-tf-acq-01", image)
+	p.http.lockAction(alice.signedIn, alice.path, aliceLock, "acquire", acquiring("op-pg-tf-acq-02", "obj-ghost"))
+	carolLock := p.lockObject(carol.signedIn, carol.path, "op-pg-tf-acq-03", image)
+	stretched := place{width: 100, height: 100}
+
+	for name, c := range map[string]struct {
+		s    signedIn
+		path string
+		body map[string]any
+	}{
+		"missing object under alice's lease": {alice.signedIn, alice.path, setTransform("op-pg-tf-ghost-1", aliceLock, "obj-ghost", stretched)},
+		"alice's image ID on carol's canvas": {carol.signedIn, carol.path, setTransform("op-pg-tf-ghost-2", carolLock, image, stretched)},
+	} {
+		res := p.mutateObject(c.s, c.path, c.body)
+		body := p.lastBody()
+		expectNamedError(t, name, res, http.StatusForbidden, "forbidden")
+		if strings.Contains(body, image) || strings.Contains(body, "ghost") {
+			t.Fatalf("%s: refusal names the object: %s", name, body)
+		}
+		p.expectOrder(alice, 1, 1, start)
+	}
+	if loaded := p.load(carol); loaded.Revision != 0 || len(loaded.Objects) != 0 {
+		t.Fatalf("carol's canvas = %+v, want it untouched", loaded)
+	}
+
+	expectError(t, p.mutateObject(alice.signedIn, alice.path, setTransform("op-pg-tf-ghost-3", aliceLock, image, stretched)), http.StatusBadRequest, "bad_request")
+	p.expectOrder(alice, 1, 1, start)
+	expectMutated(t, p.mutateObject(alice.signedIn, alice.path, setTransform("op-pg-tf-ghost-3", aliceLock, image, place{width: 960, height: 540})), 2, 2)
+	p.expectOrder(alice, 2, 2, placed{image, canvas.Transform{Width: 960, Height: 540}, 2})
+}
