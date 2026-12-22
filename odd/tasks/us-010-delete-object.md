@@ -103,9 +103,43 @@ Stage 8 of docs/roadmap.md. Branch `feat/us-010-delete-object` from origin/main 
 - S2 Roadmap rule 2 / docs/stack.md rules 6-8 (parent): controls whose owner already closed (CTRL-RESTORE-01 TE-017, CTRL-READY-01 / CTRL-SHUTDOWN-01 TE-016, and every other owner already merged) must be demonstrated complete, not deferred; only controls whose owner is still open (e.g. US-021 for OBS) may be `Diferido a`.
 - S3 Constraints (parent): no new dependencies in backend/go.mod or frontend/package.json (stage 8 declares none).
 
+- S4 Locking: "Eliminar requiere bloqueo."
+- S5 Permanence: "No existe deshacer, rehacer, historial ni recuperación." / "No existe acción de restauración ni estado recuperable visible." / DoD: "No se expone ninguna recuperación en la interfaz de usuario."
+- S6 Confirmed deletion: "Una eliminación confirmada retira el objeto de todos los editores y conexiones OBS y permanece tras reconexión."
+- S7 Ordering: "Eliminación concurrente gana frente a comandos posteriores del objeto." / "Un comando aceptado antes de eliminar puede aplicarse; cualquier comando aceptado después se rechaza porque el objeto ya no existe."
+- S8 Concurrent deletions: "Dos eliminaciones concurrentes producen un único resultado eliminado."
+- S9 Cancel: "Cancelar antes de confirmar conserva el objeto y libera el bloqueo inmediatamente."
+- S10 Authorization race: "Si el actor pierde autorización antes de confirmarse, la eliminación se rechaza."
+- S11 Quota: "Eliminar la última referencia de un medio libera cuota lógicamente de inmediato según US-016."
+- S12 Isolation: "Un tenant ajeno no puede confirmar existencia ni eliminación. El error posterior a eliminación no expone metadatos ni rutas del archivo." / DoD: "Dos tenants mantienen estados independientes."
+- S13 Definition of Done: "Eliminación, cancelación, concurrencia, carrera de autorización, reconexión y cuota tienen pruebas."
+- S14 CTRL-CONS-01 (owner TE-012 closed: full): "CTRL-CONS-01 — prueba de integración de US-010 (#23) confirma dominio y outbox en una transacción, fuerza una caída antes de publicar y verifica entrega posterior sin pérdida ni confirmación WebSocket fantasma."
+- S15 CTRL-S3-01 (owner TE-013 closed: full): "CTRL-S3-01 — pruebas de US-010 (#23) interrumpen cada transición PostgreSQL/S3 y verifican que la reconciliación converge sin servir assets incompletos ni borrar contenido válido."
+- S16 CTRL-IDEM-01 (owner TE-007 closed: full): "CTRL-IDEM-01 — reintentos de US-010 (#23) antes y después de timeout o reconexión producen un único efecto y la misma respuesta; un payload distinto con el mismo operation ID se rechaza y la retención acotada se prueba en su vencimiento."
+- S17 CTRL-WEB-01 (owner TE-014 closed: full): "CTRL-WEB-01 — pruebas de US-010 (#23) cubren CSRF válido, faltante e inválido y Origin permitido, ausente y hostil, con rechazo antes del dominio, almacenamiento o upgrade WebSocket."
+- S18 CTRL-TRACE-01 (owner TE-015 closed: full): "CTRL-TRACE-01 — recorrido instrumentado de US-010 (#23) conserva una correlación consultable desde aceptación por HTTP/WebSocket hasta dominio, PostgreSQL, outbox, actor, S3 o subproceso aplicable, con redacción verificada."
+- S19 CTRL-RESTORE-01 (owner TE-017 closed: full): "CTRL-RESTORE-01 — una restauración de copias reales vinculadas a US-010 (#23) en entorno aislado verifica integridad PostgreSQL/assets, reconciliación y RPO/RTO observados sin exponer secretos."
+- S20 CTRL-READY-01 (owner TE-016 closed: full): "CTRL-READY-01 — pruebas de proceso de US-010 (#23) distinguen vida y preparación durante inicio, caída de dependencias y cierre, y confirman que no se acepta trabajo cuando no está preparado."
+- S21 CTRL-SHUTDOWN-01 (owner TE-016 closed: full): "CTRL-SHUTDOWN-01 — una prueba de señal con trabajo de US-010 (#23) en curso mide el drenaje, rechaza trabajo nuevo y demuestra ausencia de commits parciales, conexiones tardías, temporizadores o procesos huérfanos."
+
+Out of scope (S1): "Papelera, recuperación, historial y eliminación programada." The editor WebSocket is US-017 and the OBS overlay access US-021 (both open), so S6 is proven up to the committed state, every snapshot read and the outbox delivery to the canvas actor.
+
+### Design
+
+- Route: US-008's object-mutation route gets one `objectMutations` entry, `"delete_object"` decoding `{object_id}` into `canvas.DeleteObject`; the handler is untouched (C2: one map line plus its decoder).
+- A missing object keeps US-008's answer, `403 forbidden` with no detail, the same as another tenant's object (S12).
+- Media: an image, video or audio object's content is its media reference. `CanvasStore.Apply` of a `DeleteObject` removes that reference in the same transaction and, if it was the asset's last one, marks the asset `deleting` and releases its used bytes, bumping the usage version and writing a `media_usage` outbox record, reusing `releaseIfUnreferenced` and `commitUsage`. TE-013's reconciler deletes the bytes. A delete locks the canvas `FOR NO KEY UPDATE` (`LockCanvasArea`), then the quota row, then the tenant, which is the media order canvas -> quota -> tenant (US-011 L5 deadlock).
+- Editor: a delete action for the selected object takes its lock, asks for confirmation, deletes under the lock or cancels and releases it; there is no undo or restore control.
+
 ## Tasks
 
-- [ ] T1 S1-S3 — decompose S1 into T2..Tn in this document (each with linked S#, quoting S1 verbatim), then implement them test-first with work-unit commits. Route: worker. Commit:
+- [x] T1 S1-S3 — decompose S1 into T2..T7 in this document (each with linked S#, quoting S1 verbatim), then implement them test-first with work-unit commits. Route: worker. Commit:
+- [ ] T2 S8, S11, S14, S15 — `CanvasStore` delete of a media object releases its reference and quota with a `media_usage` record in the same transaction; lock order canvas -> quota -> tenant. Route: worker, test-first. Commit:
+- [ ] T3 S4-S10, S12, S13, S16, S17 — `delete_object` on the object-mutation route; fake and PostgreSQL route tests (lock, cancel, order, concurrency, authorization race, reconnection, isolation, retries, CSRF/Origin). Route: worker, test-first. Commit:
+- [ ] T4 S11, S14, S15, S18 — media journeys over PostgreSQL and MinIO: quota freed by deleting the last reference, each interrupted PostgreSQL/S3 transition converging, crash before publish, trace. Route: worker, test-first. Commit:
+- [ ] T5 S19-S21 — process tests in `cmd/server` (readiness gate, shutdown with a delete in flight) and the `cmd/backup` restore E2E (a deleted object and its released asset do not come back). Route: worker, test-first. Commit:
+- [ ] T6 S4, S5, S9, S13 — editor delete action with lock, confirmation and cancel; no restore control; Vitest. Route: worker, test-first. Commit:
+- [ ] T7 S1-S21 — `docs/stack.md` US-010 bullet, per-S verdicts. Route: worker. Commit:
 
 ## Log
 
