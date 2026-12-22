@@ -44,18 +44,20 @@ type Canvas struct {
 }
 
 type CanvasObject struct {
-	TenantID string
-	CanvasID string
-	ObjectID string
-	Kind     string
-	Content  string
-	X        int32
-	Y        int32
-	Width    int32
-	Height   int32
-	Rotation float64
-	Z        int64
-	TextSize pgtype.Int2
+	TenantID     string
+	CanvasID     string
+	ObjectID     string
+	Kind         string
+	Content      string
+	X            int32
+	Y            int32
+	Width        int32
+	Height       int32
+	Rotation     float64
+	Z            int64
+	TextSize     pgtype.Int2
+	AspectWidth  pgtype.Int4
+	AspectHeight pgtype.Int4
 }
 
 type CanvasOperation struct {

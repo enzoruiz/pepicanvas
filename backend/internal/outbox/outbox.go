@@ -66,6 +66,27 @@ type wireMutation struct {
 	TextSize int `json:"text_size,omitempty"`
 	// Transform is set for create_object and set_transform.
 	Transform *wireTransform `json:"transform,omitempty"`
+	// Aspect is set for an image or video create_object that names one.
+	Aspect *wireAspect `json:"aspect,omitempty"`
+}
+
+type wireAspect struct {
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
+func toWireAspect(a canvas.Aspect) *wireAspect {
+	if a == (canvas.Aspect{}) {
+		return nil
+	}
+	return &wireAspect{W: a.Width, H: a.Height}
+}
+
+func (w *wireAspect) aspect() canvas.Aspect {
+	if w == nil {
+		return canvas.Aspect{}
+	}
+	return canvas.Aspect{Width: w.W, Height: w.H}
 }
 
 type wireTransform struct {
@@ -95,7 +116,7 @@ func EncodeMutation(mutation canvas.Mutation) (string, []byte, error) {
 	case canvas.SetDimensions:
 		kind, wire = kindSetDimensions, wireMutation{Width: m.Dimensions.Width, Height: m.Dimensions.Height}
 	case canvas.CreateObject:
-		kind, wire = kindCreateObject, wireMutation{Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: toWire(m.Transform)}
+		kind, wire = kindCreateObject, wireMutation{Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: toWire(m.Transform), Aspect: toWireAspect(m.Aspect)}
 	case canvas.SetContent:
 		kind, wire = kindSetContent, wireMutation{ObjectID: m.ObjectID, Content: m.Content}
 	case canvas.SetText:
@@ -131,7 +152,7 @@ func DecodeMutation(kind string, payload []byte) (canvas.Mutation, error) {
 	case kindSetDimensions:
 		mutation = canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: wire.Width, Height: wire.Height}}
 	case kindCreateObject:
-		mutation = canvas.CreateObject{Kind: wire.Kind, Content: wire.Content, TextSize: wire.TextSize, Transform: wire.Transform.transform()}
+		mutation = canvas.CreateObject{Kind: wire.Kind, Content: wire.Content, TextSize: wire.TextSize, Transform: wire.Transform.transform(), Aspect: wire.Aspect.aspect()}
 	case kindSetContent:
 		mutation = canvas.SetContent{ObjectID: wire.ObjectID, Content: wire.Content}
 	case kindSetText:

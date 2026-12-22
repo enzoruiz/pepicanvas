@@ -14,6 +14,7 @@ func TestMutationCodecRoundTripsEveryKind(t *testing.T) {
 	mutations := []canvas.Mutation{
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2160}},
 		canvas.CreateObject{Kind: canvas.KindVideo, Content: "clip ✓", Transform: transform},
+		canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: canvas.Transform{Width: 960, Height: 540}, Aspect: canvas.Aspect{Width: 1920, Height: 1080}},
 		canvas.SetContent{ObjectID: "obj-1", Content: "new text"},
 		canvas.CreateObject{Kind: canvas.KindText, Content: "two\nlines ", TextSize: 200, Transform: transform},
 		canvas.SetText{ObjectID: "obj-1", Content: "edited\n", Size: 12},

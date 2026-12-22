@@ -117,7 +117,8 @@ func (s *CanvasStore) Load(ctx context.Context, key canvas.Key) (canvas.Canvas, 
 					Width: int(object.Width), Height: int(object.Height),
 					Rotation: object.Rotation,
 				},
-				Z: object.Z,
+				Aspect: canvas.Aspect{Width: int(object.AspectWidth.Int32), Height: int(object.AspectHeight.Int32)},
+				Z:      object.Z,
 			})
 		}
 		return nil
@@ -289,7 +290,7 @@ func mutate(ctx context.Context, q *db.Queries, key canvas.Key, mutation canvas.
 		return canvas.Result{Revision: revision, ObjectID: m.ObjectID}, err
 
 	case canvas.SetTransform:
-		if err := requireObject(ctx, q, key, m.ObjectID); err != nil {
+		if err := requireAspect(ctx, q, key, m); err != nil {
 			return canvas.Result{}, err
 		}
 		top, err := q.TakeTopZ(ctx, db.TakeTopZParams{TenantID: tenant, CanvasID: canvasID})
@@ -326,12 +327,13 @@ func createObject(ctx context.Context, q *db.Queries, key canvas.Key, id string,
 	if err != nil {
 		return canvas.Result{}, err
 	}
-	t := m.Transform
+	t, aspect := m.Transform, m.ObjectAspect()
 	err = q.InsertObject(ctx, db.InsertObjectParams{
 		TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: id,
 		Kind: string(m.Kind), Content: m.Content, TextSize: textSize(m.TextSize),
 		X: int32(t.X), Y: int32(t.Y), Width: int32(t.Width), Height: int32(t.Height),
 		Rotation: t.Rotation, Z: top.Z,
+		AspectWidth: aspectSide(aspect.Width), AspectHeight: aspectSide(aspect.Height),
 	})
 	return canvas.Result{Revision: top.Revision, ObjectID: id, Z: top.Z}, err
 }
@@ -353,6 +355,26 @@ func insertMutationRecord(ctx context.Context, q *db.Queries, key canvas.Key, op
 		ObjectID: result.ObjectID, Z: result.Z,
 		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
 	})
+}
+
+// aspectSide stores one side of an image or video aspect and NULL for any
+// other kind, whose aspect is zero.
+func aspectSide(side int) pgtype.Int4 {
+	return pgtype.Int4{Int32: int32(side), Valid: side != 0}
+}
+
+// requireAspect reports ErrNotFound for an object missing from this canvas,
+// as requireObject does, and ErrInvalid for a transform whose size breaks
+// the aspect the object keeps (US-009).
+func requireAspect(ctx context.Context, q *db.Queries, key canvas.Key, m canvas.SetTransform) error {
+	row, err := q.GetObjectAspect(ctx, db.GetObjectAspectParams{TenantID: key.TenantID, CanvasID: key.CanvasID, ObjectID: m.ObjectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return canvas.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return canvas.KeepsAspect(canvas.Aspect{Width: int(row.AspectWidth.Int32), Height: int(row.AspectHeight.Int32)}, m.Transform)
 }
 
 // requireObject reports ErrNotFound for an object that is missing from this

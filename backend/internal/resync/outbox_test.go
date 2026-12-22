@@ -84,7 +84,7 @@ func TestReplicaFollowsTheOutboxAndResyncsWhileThePublisherIsStopped(t *testing.
 	publisher := startPublisher(t, events, sink)
 	created := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindVideo, Content: "clip", Transform: canvas.Transform{X: 1, Y: 2, Width: 30, Height: 40, Rotation: 12.345678901234567}})
 	pgApply(t, store, key, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}})
-	pgApply(t, store, key, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: -5, Y: 6, Width: 7, Height: 8, Rotation: 90}})
+	pgApply(t, store, key, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: -5, Y: 6, Width: 6, Height: 8, Rotation: 90}})
 	waitFor(t, "the replica to follow the outbox to revision 3", converged)
 
 	// Stopping the publisher keeps later records pending; a replica that

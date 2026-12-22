@@ -366,7 +366,7 @@ func TestTextObjectsKeepContentSizeAndLineBreaksAfterRestart(t *testing.T) {
 	want := []canvas.Object{
 		{ID: small.ObjectID, Kind: canvas.KindText, Content: longest, TextSize: 12, Transform: canvas.Transform{X: 1, Y: 2, Width: 300, Height: 80}, Z: small.Z},
 		{ID: large.ObjectID, Kind: canvas.KindText, Content: " top\r\n  indented\n", TextSize: 200, Transform: canvas.Transform{Width: 10, Height: 10, Rotation: 45}, Z: large.Z},
-		{ID: image.ObjectID, Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 64, Height: 64}, Z: image.Z},
+		{ID: image.ObjectID, Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 64, Height: 64}, Aspect: canvas.Aspect{Width: 64, Height: 64}, Z: image.Z},
 	}
 	server.Restart(t)
 	store, _ = openStore(t, server)
