@@ -86,11 +86,11 @@ func TestMediaCompleteWithObjectCreatesItsObjectAndRecord(t *testing.T) {
 	canvases := postgres.NewCanvasStore(pool)
 	ctx := context.Background()
 	text, err := canvases.Apply(ctx, mediaCanvas(mediaA), canvas.Operation{ID: "text-1", CorrelationID: "corr-text"},
-		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}})
+		canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 	if err != nil {
 		t.Fatalf("create text object: %v", err)
 	}
-	textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
+	textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
 	reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 70})
 	commitsBefore := commits.of(mediaA)
 
@@ -307,7 +307,7 @@ func TestConcurrentObjectCompletionsReservationsAndMutationsCommit(t *testing.T)
 					return
 				}
 				if _, err := canvases.Apply(ctx, mediaCanvas(mediaA), canvas.Operation{ID: "text-" + reserved.AssetID},
-					canvas.CreateObject{Kind: canvas.KindText, Content: "t", Transform: canvas.Transform{Width: 1, Height: 1}}); err != nil {
+					canvas.CreateObject{Kind: canvas.KindText, Content: "t", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}}); err != nil {
 					t.Errorf("worker %d CreateObject: %v", w, err)
 					return
 				}

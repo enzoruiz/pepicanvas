@@ -1,6 +1,6 @@
 // Client for the account, session, activation, deactivation, invitation,
-// membership, member, canvas, and media API (US-001, US-002, US-003, US-004,
-// US-005, US-006, US-007, US-016). Responses are reduced to a closed set of outcomes;
+// membership, member, canvas, object mutation, and media API (US-001,
+// US-002, US-003, US-004, US-005, US-006, US-007, US-008, US-016). Responses are reduced to a closed set of outcomes;
 // server text never reaches the UI.
 
 import type { CanvasObject } from "../canvas/CanvasSurface";
@@ -106,6 +106,32 @@ export interface MediaUpload {
   replace?: boolean;
 }
 
+// The object a confirmed mutation changed or created (US-008).
+export interface ObjectMutation {
+  revision: number;
+  objectId: string;
+  z: number;
+}
+
+export interface TextCreation {
+  operationId: string;
+  content: string;
+  size: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface TextEdit {
+  operationId: string;
+  // The lock session that holds the object's lock (US-020).
+  lockSessionId: string;
+  objectId: string;
+  content: string;
+  size: number;
+}
+
 export type ApiError =
   | "bad_request"
   | "unauthorized"
@@ -129,6 +155,12 @@ export type MediaError =
   | "reference_exists"
   | "upload_failed"
   | "media_unavailable";
+
+// The object mutation route adds the lock codes (US-008).
+export type MutationError = ApiError | "not_lock_holder" | "lock_session_gone";
+
+export type MutationResult<T> =
+  { ok: true; value: T } | { ok: false; error: MutationError };
 
 // The closed rejection categories of media inspection.
 export type MediaRejection =
@@ -169,6 +201,12 @@ const knownMediaErrors = new Set<MediaError>([
   "reference_exists",
   "upload_failed",
   "media_unavailable",
+]);
+
+const knownMutationErrors = new Set<MutationError>([
+  ...knownErrors,
+  "not_lock_holder",
+  "lock_session_gone",
 ]);
 
 const knownRejections = new Set<MediaRejection>([
@@ -262,6 +300,26 @@ async function call(
   };
 }
 
+async function mutationCall(
+  path: string,
+  body: unknown,
+  csrfToken: string,
+): Promise<MutationResult<unknown>> {
+  const answer = await send(
+    "POST",
+    path,
+    { "X-CSRF-Token": csrfToken, "Content-Type": "application/json" },
+    JSON.stringify(body),
+  );
+  if (answer.ok) return answer;
+  return {
+    ok: false,
+    error: knownMutationErrors.has(answer.code as MutationError)
+      ? (answer.code as MutationError)
+      : "unavailable",
+  };
+}
+
 async function mediaCall(
   method: string,
   path: string,
@@ -340,7 +398,7 @@ export async function signOut(csrfToken: string): Promise<Result<undefined>> {
 
 function toCanvasObject(value: unknown): CanvasObject | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { id, kind, content, x, y, width, height, rotation, z } =
+  const { id, kind, content, x, y, width, height, rotation, z, size } =
     value as Record<string, unknown>;
   if (
     typeof id === "string" &&
@@ -352,9 +410,11 @@ function toCanvasObject(value: unknown): CanvasObject | undefined {
     Number.isInteger(height) &&
     typeof rotation === "number" &&
     Number.isFinite(rotation) &&
-    Number.isInteger(z)
+    Number.isInteger(z) &&
+    // Only a text object has a size (US-008).
+    (size === undefined || Number.isInteger(size))
   ) {
-    return {
+    const object: CanvasObject = {
       id,
       kind,
       content,
@@ -365,6 +425,8 @@ function toCanvasObject(value: unknown): CanvasObject | undefined {
       rotation,
       z: z as number,
     };
+    if (size !== undefined) object.size = size as number;
+    return object;
   }
   return undefined;
 }
@@ -471,6 +533,78 @@ export async function setDimensions(
     }
   }
   return { ok: false, error: "unavailable" };
+}
+
+function mutationsPath(tenantId: string, canvasId: string): string {
+  return `/api/tenants/${encodeURIComponent(tenantId)}/canvases/${encodeURIComponent(canvasId)}/objects/mutations`;
+}
+
+function toObjectMutation(
+  result: MutationResult<unknown>,
+): MutationResult<ObjectMutation> {
+  if (!result.ok) return result;
+  if (typeof result.value === "object" && result.value !== null) {
+    const { revision, object_id, z } = result.value as Record<string, unknown>;
+    if (
+      Number.isInteger(revision) &&
+      typeof object_id === "string" &&
+      object_id !== "" &&
+      Number.isInteger(z)
+    ) {
+      return {
+        ok: true,
+        value: {
+          revision: revision as number,
+          objectId: object_id,
+          z: z as number,
+        },
+      };
+    }
+  }
+  return { ok: false, error: "unavailable" };
+}
+
+// Creates a text object above every other object; it needs no lock.
+export async function createText(
+  csrfToken: string,
+  tenantId: string,
+  canvasId: string,
+  text: TextCreation,
+): Promise<MutationResult<ObjectMutation>> {
+  const { operationId, content, size, x, y, width, height } = text;
+  return toObjectMutation(
+    await mutationCall(
+      mutationsPath(tenantId, canvasId),
+      {
+        operation_id: operationId,
+        type: "create_text",
+        mutation: { content, size, x, y, width, height },
+      },
+      csrfToken,
+    ),
+  );
+}
+
+// Replaces the content and size of a text object under its lock.
+export async function setText(
+  csrfToken: string,
+  tenantId: string,
+  canvasId: string,
+  edit: TextEdit,
+): Promise<MutationResult<ObjectMutation>> {
+  const { operationId, lockSessionId, objectId, content, size } = edit;
+  return toObjectMutation(
+    await mutationCall(
+      mutationsPath(tenantId, canvasId),
+      {
+        operation_id: operationId,
+        lock_session_id: lockSessionId,
+        type: "set_text",
+        mutation: { object_id: objectId, content, size },
+      },
+      csrfToken,
+    ),
+  );
 }
 
 export async function activate(

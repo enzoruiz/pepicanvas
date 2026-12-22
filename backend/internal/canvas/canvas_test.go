@@ -26,7 +26,7 @@ func TestValidateAccepts(t *testing.T) {
 		"minimum dimensions":       canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 320, Height: 180}},
 		"maximum dimensions":       canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2160}},
 		"default dimensions":       canvas.SetDimensions{Dimensions: canvas.DefaultDimensions},
-		"text object":              canvas.CreateObject{Kind: canvas.KindText, Content: "line one\nline two", Transform: transform},
+		"text object":              canvas.CreateObject{Kind: canvas.KindText, Content: "line one\nline two", TextSize: 48, Transform: transform},
 		"media object outside":     canvas.CreateObject{Kind: canvas.KindVideo, Content: "asset-9", Transform: canvas.Transform{X: -5000, Y: 9000, Width: 1, Height: 1}},
 		"largest content":          canvas.SetContent{ObjectID: "obj-1", Content: strings.Repeat("é", canvas.MaxContentBytes/2)},
 		"transform near full turn": canvas.SetTransform{ObjectID: "obj-1", Transform: canvas.Transform{Width: 1, Height: 1, Rotation: math.Nextafter(360, 0)}},
@@ -59,7 +59,7 @@ func TestValidateRejects(t *testing.T) {
 		"width above maximum":   {key, operation, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3841, Height: 2160}}},
 		"height above maximum":  {key, operation, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2161}}},
 		"unknown kind":          {key, operation, canvas.CreateObject{Kind: "shape", Content: "x", Transform: transform}},
-		"empty content":         {key, operation, canvas.CreateObject{Kind: canvas.KindText, Transform: transform}},
+		"empty content":         {key, operation, canvas.CreateObject{Kind: canvas.KindText, TextSize: 48, Transform: transform}},
 		"content with NUL":      {key, operation, canvas.SetContent{ObjectID: "obj-1", Content: "a\x00b"}},
 		"content not UTF-8":     {key, operation, canvas.SetContent{ObjectID: "obj-1", Content: "\xff"}},
 		"content too long":      {key, operation, canvas.SetContent{ObjectID: "obj-1", Content: strings.Repeat("a", canvas.MaxContentBytes+1)}},
@@ -80,7 +80,7 @@ func TestValidateRejects(t *testing.T) {
 		"nil transform pointer":  {key, operation, (*canvas.SetTransform)(nil)},
 		"nil delete pointer":     {key, operation, (*canvas.DeleteObject)(nil)},
 		"dimensions pointer":     {key, operation, &canvas.SetDimensions{Dimensions: canvas.DefaultDimensions}},
-		"create pointer":         {key, operation, &canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: transform}},
+		"create pointer":         {key, operation, &canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: transform}},
 		"content pointer":        {key, operation, &canvas.SetContent{ObjectID: "obj-1", Content: "x"}},
 		"transform pointer":      {key, operation, &canvas.SetTransform{ObjectID: "obj-1", Transform: transform}},
 		"delete pointer":         {key, operation, &canvas.DeleteObject{ObjectID: "obj-1"}},
@@ -97,7 +97,7 @@ func TestValidateRejects(t *testing.T) {
 func TestFingerprintIdentifiesTheMutation(t *testing.T) {
 	base := map[string]canvas.Mutation{
 		"dimensions": canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 640, Height: 360}},
-		"create":     canvas.CreateObject{Kind: canvas.KindText, Content: "hello", Transform: transform},
+		"create":     canvas.CreateObject{Kind: canvas.KindText, Content: "hello", TextSize: 48, Transform: transform},
 		"content":    canvas.SetContent{ObjectID: "obj-1", Content: "hello"},
 		"transform":  canvas.SetTransform{ObjectID: "obj-1", Transform: transform},
 		"delete":     canvas.DeleteObject{ObjectID: "obj-1"},
@@ -123,8 +123,8 @@ func TestFingerprintIdentifiesTheMutation(t *testing.T) {
 		"width":            {base["dimensions"], canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 641, Height: 360}}},
 		"height":           {base["dimensions"], canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 640, Height: 361}}},
 		"create kind":      {base["create"], canvas.CreateObject{Kind: canvas.KindImage, Content: "hello", Transform: transform}},
-		"create content":   {base["create"], canvas.CreateObject{Kind: canvas.KindText, Content: "hellO", Transform: transform}},
-		"create x":         {base["create"], canvas.CreateObject{Kind: canvas.KindText, Content: "hello", Transform: moved(func(t *canvas.Transform) { t.X++ })}},
+		"create content":   {base["create"], canvas.CreateObject{Kind: canvas.KindText, Content: "hellO", TextSize: 48, Transform: transform}},
+		"create x":         {base["create"], canvas.CreateObject{Kind: canvas.KindText, Content: "hello", TextSize: 48, Transform: moved(func(t *canvas.Transform) { t.X++ })}},
 		"content object":   {base["content"], canvas.SetContent{ObjectID: "obj-2", Content: "hello"}},
 		"content text":     {base["content"], canvas.SetContent{ObjectID: "obj-1", Content: "hello!"}},
 		"content boundary": {canvas.SetContent{ObjectID: "ab", Content: "c"}, canvas.SetContent{ObjectID: "a", Content: "bc"}},
@@ -136,7 +136,7 @@ func TestFingerprintIdentifiesTheMutation(t *testing.T) {
 		"rotation":         {base["transform"], canvas.SetTransform{ObjectID: "obj-1", Transform: moved(func(t *canvas.Transform) { t.Rotation = math.Nextafter(t.Rotation, 360) })}},
 		"delete object":    {base["delete"], canvas.DeleteObject{ObjectID: "obj-2"}},
 		"kind of mutation": {canvas.SetContent{ObjectID: "obj-1", Content: "obj-1"}, canvas.DeleteObject{ObjectID: "obj-1"}},
-		"move or retarget": {base["transform"], canvas.CreateObject{Kind: canvas.KindText, Content: "obj-1", Transform: transform}},
+		"move or retarget": {base["transform"], canvas.CreateObject{Kind: canvas.KindText, Content: "obj-1", TextSize: 48, Transform: transform}},
 	}
 	for name, pair := range changed {
 		if canvas.Fingerprint(pair[0]) == canvas.Fingerprint(pair[1]) {

@@ -357,9 +357,9 @@ func TestPostgresResizePreservesObjectsAbsolutely(t *testing.T) {
 	alice := p.streamer(op, "alice1", "alice@example.com")
 	ctx := context.Background()
 	for i, object := range []canvas.CreateObject{
-		{Kind: canvas.KindText, Content: "inside", Transform: canvas.Transform{X: 10, Y: 20, Width: 100, Height: 50, Rotation: 0}},
-		{Kind: canvas.KindText, Content: "partly outside", Transform: canvas.Transform{X: 600, Y: 300, Width: 100, Height: 120, Rotation: 15.5}},
-		{Kind: canvas.KindText, Content: "fully outside", Transform: canvas.Transform{X: 1200, Y: 800, Width: 300, Height: 100, Rotation: 329.75}},
+		{Kind: canvas.KindText, Content: "inside", TextSize: 48, Transform: canvas.Transform{X: 10, Y: 20, Width: 100, Height: 50, Rotation: 0}},
+		{Kind: canvas.KindText, Content: "partly outside", TextSize: 48, Transform: canvas.Transform{X: 600, Y: 300, Width: 100, Height: 120, Rotation: 15.5}},
+		{Kind: canvas.KindText, Content: "fully outside", TextSize: 48, Transform: canvas.Transform{X: 1200, Y: 800, Width: 300, Height: 100, Rotation: 329.75}},
 	} {
 		if _, err := p.canvases.Apply(ctx, alice.key(), canvas.Operation{ID: fmt.Sprintf("op-pg-dim-object-%d", i)}, object); err != nil {
 			t.Fatalf("create %s: %v", object.Content, err)

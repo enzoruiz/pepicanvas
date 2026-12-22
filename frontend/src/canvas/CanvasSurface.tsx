@@ -1,13 +1,15 @@
-import { useState } from "react";
+import "@fontsource/inter/700.css";
+
+import { type CSSProperties, useState } from "react";
 
 // The DOM canvas shared by the editor and the OBS overlay (US-007). It
-// imports no editor or overlay code and no stylesheet, so the overlay can
-// load it without the editor UI. Objects keep their absolute position and
-// size; those outside the area stay in the DOM and are clipped. An image
-// object is an <img>, so a GIF animates natively (US-011); a video object
-// is a muted, paused <video> showing its first frame (US-012), whose
-// playback is never stored. Media URLs come from the host, which knows how
-// its canvas serves media.
+// imports no editor or overlay code; its only stylesheet is the bundled
+// Inter 700 face, so both entries serve the text font from their own build
+// (US-008 S1). Objects keep their absolute position and size; those outside
+// the area stay in the DOM and are clipped. An image object is an <img>, so
+// a GIF animates natively (US-011); a video object is a muted, paused
+// <video> showing its first frame (US-012), whose playback is never stored.
+// Media URLs come from the host, which knows how its canvas serves media.
 
 export interface CanvasObject {
   id: string;
@@ -19,6 +21,8 @@ export interface CanvasObject {
   height: number;
   rotation: number;
   z: number;
+  // The font size in CSS pixels of a text object; other kinds have none.
+  size?: number;
 }
 
 interface CanvasSurfaceProps {
@@ -28,6 +32,31 @@ interface CanvasSurfaceProps {
   // The URL of an image or video object's content, or undefined to leave it
   // empty.
   mediaSource?: (content: string) => string | undefined;
+  // The editor selects an object by clicking it; the overlay passes none.
+  onSelect?: (objectId: string) => void;
+  selectedId?: string;
+}
+
+// The fixed text style (US-008 S1): Inter 700, white, transparent, left
+// aligned, from the box's top-left corner, keeping newlines and spaces.
+// Text longer than its box stays visible. The editor measures new text with
+// the same style.
+export function textStyle(size?: number): CSSProperties {
+  return {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    margin: 0,
+    padding: 0,
+    fontFamily: "Inter",
+    fontWeight: 700,
+    fontSize: size === undefined ? undefined : `${String(size)}px`,
+    color: "#ffffff",
+    background: "transparent",
+    textAlign: "left",
+    whiteSpace: "pre-wrap",
+    overflow: "visible",
+  };
 }
 
 // Hidden until it loaded completely, so a box never shows a partial or
@@ -83,7 +112,13 @@ function ObjectContent({
   object: CanvasObject;
   mediaSource?: (content: string) => string | undefined;
 }) {
-  if (object.kind === "text") return object.content;
+  if (object.kind === "text") {
+    return (
+      <div data-text="" style={{ ...textStyle(object.size), width: "100%" }}>
+        {object.content}
+      </div>
+    );
+  }
   if (object.kind === "image") {
     const src = mediaSource?.(object.content);
     // A new URL is a new image, which starts hidden again.
@@ -102,6 +137,8 @@ export function CanvasSurface({
   height,
   objects,
   mediaSource,
+  onSelect,
+  selectedId,
 }: CanvasSurfaceProps) {
   // A stable sort keeps the stored order among objects with the same z.
   const stacked = [...objects].sort((a, b) => a.z - b.z);
@@ -114,6 +151,7 @@ export function CanvasSurface({
         <div
           key={object.id}
           data-kind={object.kind}
+          onClick={onSelect && (() => onSelect(object.id))}
           style={{
             position: "absolute",
             left: object.x,
@@ -122,6 +160,9 @@ export function CanvasSurface({
             height: object.height,
             transform: `rotate(${object.rotation}deg)`,
             zIndex: object.z,
+            outline:
+              selectedId === object.id ? "2px dashed #4f8cff" : undefined,
+            cursor: onSelect ? "pointer" : undefined,
           }}
         >
           <ObjectContent object={object} mediaSource={mediaSource} />

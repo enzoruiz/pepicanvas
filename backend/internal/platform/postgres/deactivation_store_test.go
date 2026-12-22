@@ -562,7 +562,7 @@ func TestReactivationRestoresTheSameCanvasObjectsAndMedia(t *testing.T) {
 	mediaKey := media.CanvasKey{TenantID: key.TenantID, CanvasID: key.CanvasID}
 
 	apply(t, s.canvases, key, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}})
-	text := apply(t, s.canvases, key, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.5}})
+	text := apply(t, s.canvases, key, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", TextSize: 48, Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.5}})
 	image := upload(t, mediaStore, mediaKey, 4096, "reference-image")
 	apply(t, s.canvases, key, canvas.CreateObject{Kind: canvas.KindImage, Content: "reference-image", Transform: canvas.Transform{X: 5, Y: 5, Width: 64, Height: 64}})
 	upload(t, mediaStore, mediaKey, 2048, "reference-audio")

@@ -145,7 +145,7 @@ func TestStoppingThePublisherForcesClientsToResync(t *testing.T) {
 	}
 	hub := newHub(t, realtime.Config{Authorize: allowAll})
 	publisher := start(t, outbox.Config{Store: events, Sink: outbox.NewHubSink(hub), PollInterval: 10 * time.Millisecond})
-	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1"}, canvas.CreateObject{Kind: canvas.KindText, Content: "a", Transform: canvas.Transform{Width: 1, Height: 1}})
+	created := mustCommit(t, store, key, canvas.Operation{ID: "op-1"}, canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	mustCommit(t, store, key, canvas.Operation{ID: "op-2"}, canvas.SetContent{ObjectID: created.ObjectID, Content: "b"})
 	eventually(t, "two records delivered", func() bool { return mustStats(t, events, key.TenantID).Pending == 0 })
 

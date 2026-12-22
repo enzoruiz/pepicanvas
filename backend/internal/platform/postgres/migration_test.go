@@ -593,3 +593,113 @@ func TestMembershipRevocationRollbackRefusesToLoseRecordsAndCuts(t *testing.T) {
 		t.Fatalf("after re-applying %+v, want %+v", got, intact)
 	}
 }
+
+// textSizeSchema reports what 00013 adds and the rows it keeps.
+type textSizeSchema struct {
+	version    int64
+	sizeColumn bool
+	objects    string
+	edits      int
+}
+
+func readTextSizeSchema(t *testing.T, pool *pgxpool.Pool) textSizeSchema {
+	t.Helper()
+	s := textSizeSchema{version: schemaVersion(t, pool)}
+	if err := pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'canvas_objects' AND column_name = 'text_size')`).Scan(&s.sizeColumn); err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	objects := "SELECT coalesce(string_agg(object_id || ':' || kind || ':' || content, ',' ORDER BY z), '') FROM canvas_objects"
+	if s.sizeColumn {
+		objects = "SELECT coalesce(string_agg(object_id || ':' || kind || ':' || content || ':' || coalesce(text_size::text, '-'), ',' ORDER BY z), '') FROM canvas_objects"
+	}
+	if err := pool.QueryRow(context.Background(), objects).Scan(&s.objects); err != nil {
+		t.Fatalf("read objects: %v", err)
+	}
+	s.edits = count(t, pool, "SELECT count(*) FROM canvas_outbox WHERE kind = 'set_text'")
+	return s
+}
+
+func TestTextSizeMigrationBackfillsTextAndRollsBack(t *testing.T) {
+	ctx := context.Background()
+	pool, err := postgres.Open(ctx, pgtest.Start(t).DSN(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := postgres.Migrate(ctx, pool); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	provider := migrationProvider(t, pool)
+	if _, err := provider.DownTo(ctx, 12); err != nil {
+		t.Fatalf("DownTo(12): %v", err)
+	}
+
+	exec(t, pool, "INSERT INTO canvases (tenant_id, canvas_id, revision, next_z) VALUES ('tenant-a', 'canvas-1', 2, 3)")
+	insertObject := `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
+		VALUES ('tenant-a', 'canvas-1', $1, $2, $3, 0, 0, 10, 10, 0, $4)`
+	exec(t, pool, insertObject, "text-1", "text", "legacy\ntext", 1)
+	exec(t, pool, insertObject, "image-1", "image", "asset-1", 2)
+	setText := `INSERT INTO canvas_outbox (tenant_id, canvas_id, revision, operation_id, kind, mutation, object_id, z, created_at, next_attempt_at)
+		VALUES ('tenant-a', 'canvas-1', 3, 'op-migration-text', 'set_text', '{"object_id":"text-1","content":"edited","text_size":64}', 'text-1', 0, now(), now())`
+	if _, err := pool.Exec(ctx, setText); err == nil || !strings.Contains(err.Error(), "23514") {
+		t.Fatalf("set_text record before 00013: error = %v, want check_violation", err)
+	}
+
+	// Existing text takes the size it rendered at before sizes existed.
+	if _, err := provider.UpTo(ctx, 13); err != nil {
+		t.Fatalf("UpTo(13): %v", err)
+	}
+	intact := textSizeSchema{version: 13, sizeColumn: true, objects: "text-1:text:legacy\ntext:48,image-1:image:asset-1:-"}
+	if got := readTextSizeSchema(t, pool); got != intact {
+		t.Fatalf("after migrating %+v, want %+v", got, intact)
+	}
+	insertSized := `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z, text_size)
+		VALUES ('tenant-a', 'canvas-1', 'bad-1', $1, 'x', 0, 0, 10, 10, 0, 9, $2)`
+	for _, bad := range []struct {
+		name string
+		kind string
+		size any
+	}{
+		{"text without a size", "text", nil},
+		{"text size 11", "text", 11},
+		{"text size 201", "text", 201},
+		{"image with a size", "image", 48},
+		{"audio with a size", "audio", 12},
+	} {
+		if _, err := pool.Exec(ctx, insertSized, bad.kind, bad.size); err == nil || !strings.Contains(err.Error(), "23514") {
+			t.Fatalf("%s: error = %v, want check_violation", bad.name, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE canvas_objects SET text_size = NULL WHERE object_id = 'text-1'"); err == nil || !strings.Contains(err.Error(), "23514") {
+		t.Fatalf("clearing a text size: error = %v, want check_violation", err)
+	}
+	exec(t, pool, insertSized, "text", 12)
+	exec(t, pool, "UPDATE canvas_objects SET text_size = 200, z = 3 WHERE object_id = 'bad-1'")
+	exec(t, pool, "DELETE FROM canvas_objects WHERE object_id = 'bad-1'")
+
+	// A pending text edit would be lost, so the rollback is refused.
+	exec(t, pool, setText)
+	withEdit := intact
+	withEdit.edits = 1
+	_, err = provider.DownTo(ctx, 12)
+	if err == nil || !strings.Contains(err.Error(), "00013_text_size down refused: 1 text edit record(s) would be lost") {
+		t.Fatalf("rollback error = %v, want the refusal", err)
+	}
+	if got := readTextSizeSchema(t, pool); got != withEdit {
+		t.Fatalf("after the refused rollback %+v, want %+v", got, withEdit)
+	}
+
+	exec(t, pool, "DELETE FROM canvas_outbox")
+	if _, err := provider.DownTo(ctx, 12); err != nil {
+		t.Fatalf("rollback without text edit records: %v", err)
+	}
+	if got, want := readTextSizeSchema(t, pool), (textSizeSchema{version: 12, objects: "text-1:text:legacy\ntext,image-1:image:asset-1"}); got != want {
+		t.Fatalf("after the rollback %+v, want %+v", got, want)
+	}
+	if _, err := provider.UpTo(ctx, 13); err != nil {
+		t.Fatalf("UpTo(13) after the rollback: %v", err)
+	}
+	if got := readTextSizeSchema(t, pool); got != intact {
+		t.Fatalf("after re-applying %+v, want %+v", got, intact)
+	}
+}

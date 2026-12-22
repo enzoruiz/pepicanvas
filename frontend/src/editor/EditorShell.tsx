@@ -22,7 +22,8 @@ interface SignedInEditorProps {
 
 // Only an owner with an active subscription loads its own canvas, so the
 // invitations, moderators, and storage panels wait for it; moderators and inactive or
-// operator-only accounts never see them. Moderated canvases are read-only.
+// operator-only accounts never see them. On a moderated canvas a moderator
+// may edit text objects only.
 function SignedInEditor({
   session,
   invitationToken,
@@ -62,7 +63,11 @@ function SignedInEditor({
           onUploaded={() => setCanvasVersion((version) => version + 1)}
         />
       )}
-      <ModeratedCanvases refreshKey={membershipsVersion} onListed={onListed} />
+      <ModeratedCanvases
+        session={session}
+        refreshKey={membershipsVersion}
+        onListed={onListed}
+      />
       {session.operator && <OperatorPanel session={session} />}
     </>
   );
