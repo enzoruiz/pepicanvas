@@ -133,6 +133,27 @@ var mediaCases = []mediaCase{
 		},
 	},
 	{
+		// US-012 S8: the completion of a video upload creates its video object.
+		name: "complete with video object",
+		setup: func(t *testing.T, store media.Store) media.Command {
+			reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 100})
+			return media.Complete{AssetID: reserved.AssetID, ReferenceID: "object-1", Kind: media.KindVideo, Object: true, ObjectWidth: 1080, ObjectHeight: 1920}
+		},
+		wantUsed: 100,
+		check: func(t *testing.T, store media.Store, pool *pgxpool.Pool, result media.Result) {
+			if asset, err := store.Ready(context.Background(), mediaA, result.AssetID); err != nil || asset.References != 1 || asset.Kind != media.KindVideo {
+				t.Fatalf("completed asset = %+v, %v; want a ready video with one reference", asset, err)
+			}
+			if result.ObjectID != result.AssetID {
+				t.Fatalf("completion with an object = %+v, want the asset ID as object ID", result)
+			}
+			wantMediaCanvas(t, pool, mediaA, 1, canvas.Object{
+				ID: result.AssetID, Kind: canvas.KindVideo, Content: "object-1",
+				Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}, Z: 1,
+			})
+		},
+	},
+	{
 		name: "abandon",
 		setup: func(t *testing.T, store media.Store) media.Command {
 			reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 100})
@@ -279,7 +300,7 @@ func TestMediaLostAnswerAfterCommitReplaysTheSameResultAfterRestart(t *testing.T
 	server := pgtest.Start(t)
 	store, pool := openMedia(t, server, []media.CanvasKey{mediaA})
 
-	var first, second, third media.Result
+	var first, second, third, fourth media.Result
 	steps := []struct {
 		name    string
 		command func() media.Command
@@ -296,6 +317,10 @@ func TestMediaLostAnswerAfterCommitReplaysTheSameResultAfterRestart(t *testing.T
 		{"reserve an image", func() media.Command { return media.Reserve{DeclaredBytes: 30} }, &third},
 		{"complete with object", func() media.Command {
 			return media.Complete{AssetID: third.AssetID, ReferenceID: "object-3", Kind: media.KindGIF, Object: true, ObjectWidth: 20, ObjectHeight: 10}
+		}, nil},
+		{"reserve a video", func() media.Command { return media.Reserve{DeclaredBytes: 40} }, &fourth},
+		{"complete with video object", func() media.Command {
+			return media.Complete{AssetID: fourth.AssetID, ReferenceID: "object-4", Kind: media.KindVideo, Object: true, ObjectWidth: 1920, ObjectHeight: 1080}
 		}, nil},
 	}
 	for _, step := range steps {
@@ -321,7 +346,11 @@ func TestMediaLostAnswerAfterCommitReplaysTheSameResultAfterRestart(t *testing.T
 			t.Fatalf("%s retry produced a second effect:\n got %+v\nwant %+v", step.name, got, want)
 		}
 	}
-	wantUsage(t, store, pool, mediaA, 130, 0)
+	wantUsage(t, store, pool, mediaA, 170, 0)
+	loaded, err := postgres.NewCanvasStore(pool).Load(context.Background(), mediaCanvas(mediaA))
+	if err != nil || len(loaded.Objects) != 2 || loaded.Objects[1].Kind != canvas.KindVideo || loaded.Objects[1].ID != fourth.AssetID {
+		t.Fatalf("canvas after the replays = %+v, %v; want the GIF and the video object once each", loaded, err)
+	}
 }
 
 func TestMediaFailureBeforeCommitLeavesNoTraceAndRetryAppliesOnce(t *testing.T) {

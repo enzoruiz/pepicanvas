@@ -304,7 +304,132 @@ describe("CanvasSurface", () => {
     expect(container.innerHTML).not.toContain("reference-1");
   });
 
-  it("asks the resolver only for image objects", () => {
+  it("renders a video object as a muted, paused video filling its box", () => {
+    const mediaSource = vi.fn((content: string) => `/media/${content}`);
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={mediaSource}
+        objects={[
+          object({
+            id: "vid",
+            kind: "video",
+            content: "reference-3",
+            x: 10,
+            y: 20,
+            width: 640,
+            height: 360,
+            z: 1,
+          }),
+        ]}
+      />,
+    );
+
+    const [box] = objectsOf(container);
+    expect(box).toHaveAttribute("data-kind", "video");
+    expect(box.style.width).toBe("640px");
+    expect(box.style.height).toBe("360px");
+    const videos = box.querySelectorAll("video");
+    expect(videos).toHaveLength(1);
+    const video = videos[0];
+    expect(video).toHaveAttribute("src", "/media/reference-3");
+    expect(video.muted).toBe(true);
+    expect(video).toHaveAttribute("playsinline");
+    expect(video).toHaveAttribute("preload", "auto");
+    expect(video).not.toHaveAttribute("controls");
+    expect(video).not.toHaveAttribute("autoplay");
+    expect(video).not.toHaveAttribute("loop");
+    expect(video.style.width).toBe("100%");
+    expect(video.style.height).toBe("100%");
+    expect(video.style.objectFit).toBe("contain");
+    expect(video.style.display).toBe("block");
+    expect(box.querySelector("img")).toBeNull();
+    expect(mediaSource).toHaveBeenCalledWith("reference-3");
+  });
+
+  it("shows a video only once its first frame loaded", () => {
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={(content) => `/media/${content}`}
+        objects={[object({ kind: "video", content: "reference-3" })]}
+      />,
+    );
+
+    const video = container.querySelector("video");
+    if (video === null) throw new Error("no video");
+    expect(video.style.visibility).toBe("hidden");
+    fireEvent.loadedData(video);
+    expect(video.style.visibility).toBe("visible");
+  });
+
+  it("keeps a failed video hidden", () => {
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={(content) => `/media/${content}`}
+        objects={[object({ kind: "video", content: "reference-3" })]}
+      />,
+    );
+
+    const video = container.querySelector("video");
+    if (video === null) throw new Error("no video");
+    fireEvent.error(video);
+    expect(video.style.visibility).toBe("hidden");
+  });
+
+  it("starts a video hidden again when its URL changes", () => {
+    const objects = [object({ kind: "video", content: "reference-3" })];
+    const { container, rerender } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={(content) => `/media/${content}`}
+        objects={objects}
+      />,
+    );
+    const first = container.querySelector("video");
+    if (first === null) throw new Error("no video");
+    fireEvent.loadedData(first);
+
+    rerender(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={(content) => `/other/${content}`}
+        objects={objects}
+      />,
+    );
+
+    const second = container.querySelector("video");
+    if (second === null) throw new Error("no video");
+    expect(second).not.toBe(first);
+    expect(second).toHaveAttribute("src", "/other/reference-3");
+    expect(second.style.visibility).toBe("hidden");
+  });
+
+  it.each([
+    ["without a resolver", undefined],
+    ["when the resolver has no URL", () => undefined],
+  ])("leaves a video box empty %s", (_, mediaSource) => {
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={mediaSource}
+        objects={[object({ kind: "video", content: "reference-3" })]}
+      />,
+    );
+
+    const [box] = objectsOf(container);
+    expect(box).toBeEmptyDOMElement();
+    expect(container.innerHTML).not.toContain("reference-3");
+  });
+
+  it("asks the resolver only for image and video objects", () => {
     const mediaSource = vi.fn(() => "/media/x");
     const { container } = render(
       <CanvasSurface
@@ -320,6 +445,7 @@ describe("CanvasSurface", () => {
 
     expect(mediaSource).not.toHaveBeenCalled();
     expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("video")).toBeNull();
     expect(objectsOf(container)[0]).toHaveTextContent("Hello");
   });
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,9 @@ func New(config Config, runner Runner) (*Adapter, error) {
 
 // Inspect consumes one untrusted byte stream. Context is checked between source
 // reads; a Reader that can block indefinitely must be made cancelable by its
-// owner. One deadline and one output budget cover staging and every command.
+// owner. One deadline and one output budget cover staging and every command;
+// a video whose declared metadata is within the limits moves to the video
+// deadline and CPU time, both counted from the start of the inspection.
 // A failure the content causes is a *media.Rejection naming the broken rule;
 // timeout, cancellation, containment, staging I/O, output overflow, cleanup
 // and execution failures are an *Error.
@@ -70,6 +73,8 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 	defer func() { endSpan(span, resultErr) }()
 	ctx, cancel := context.WithTimeout(parent, adapter.config.Limits.InspectionTimeout)
 	defer cancel()
+	videoCtx, cancelVideo := context.WithTimeout(parent, adapter.config.Limits.VideoInspectionTimeout)
+	defer cancelVideo()
 	rawExecution, beginResult := adapter.runner.Begin(ctx, adapter.config.Limits)
 	execution, err := beginExecution(rawExecution, beginResult)
 	if err != nil {
@@ -118,9 +123,34 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 			return media.Inspection{}, rejectContent(err, "")
 		}
 	}
+	// ffprobe's ISO family also admits MOV and 3GP; a video is MP4 only
+	// when its file type box carries an MP4 brand.
+	if inspection.Kind == media.KindVideo {
+		if err := checkStagedMP4(input); err != nil {
+			return media.Inspection{}, rejectContent(err, "")
+		}
+	}
 	inspection.MediaType = format.mediaType()
 	if err := media.Validate(inspection, adapter.config.Limits); err != nil {
 		return media.Inspection{}, err
+	}
+	// The frame probe decodes the video stream only once its declared
+	// metadata is within the limits.
+	if inspection.Kind == media.KindVideo {
+		// An execution that cannot extend keeps the general budget.
+		if result, ok := execution.extend(videoCtx, adapter.config.Limits.MaxVideoCPUTime); ok {
+			if err := resultError(result); err != nil {
+				return media.Inspection{}, err
+			}
+			ctx = videoCtx
+		}
+		frames, _, runErr := adapter.run(ctx, execution, budget, frameCommand(adapter.config, dir, input))
+		if runErr != nil {
+			return media.Inspection{}, rejectContent(runErr, media.RejectionDecodeFailed)
+		}
+		if err := checkVideoFrames(format, frames); err != nil {
+			return media.Inspection{}, rejectContent(err, "")
+		}
 	}
 	_, diagnosed, err := adapter.run(ctx, execution, budget, decodeCommand(adapter.config, dir, input))
 	if err != nil {
@@ -148,6 +178,25 @@ func checkStagedGIF(input string) error {
 	}
 	defer file.Close()
 	return gifFramesFitScreen(file)
+}
+
+// checkStagedMP4 requires the staged input to sniff as video/mp4, the rule
+// the content route applies to the bytes it serves.
+func checkStagedMP4(input string) error {
+	file, err := os.Open(input)
+	if err != nil {
+		return newError(ErrorStagingFailed)
+	}
+	defer file.Close()
+	header := make([]byte, 512)
+	count, err := io.ReadFull(file, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return newError(ErrorStagingFailed)
+	}
+	if http.DetectContentType(header[:count]) != "video/mp4" {
+		return newError(ErrorUnsupportedMedia)
+	}
+	return nil
 }
 
 func (adapter *Adapter) stage(ctx context.Context, source io.Reader) (dir, input string, inputBytes int64, resultErr error) {
@@ -296,7 +345,7 @@ func removeArgument(arguments []string, target string) []string {
 	return filtered
 }
 
-func beginExecution(raw Execution, result Result) (Execution, error) {
+func beginExecution(raw Execution, result Result) (*guardedExecution, error) {
 	if !result.valid() {
 		return nil, newError(ErrorExecutionFailed)
 	}

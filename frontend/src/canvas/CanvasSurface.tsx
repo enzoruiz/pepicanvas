@@ -7,8 +7,9 @@ import { type CSSProperties, useState } from "react";
 // Inter 700 face, so both entries serve the text font from their own build
 // (US-008 S1). Objects keep their absolute position and size; those outside
 // the area stay in the DOM and are clipped. An image object is an <img>, so
-// a GIF animates natively (US-011); its URL comes from the host, which knows
-// how its canvas serves media.
+// a GIF animates natively (US-011); a video object is a muted, paused
+// <video> showing its first frame (US-012), whose playback is never stored.
+// Media URLs come from the host, which knows how its canvas serves media.
 
 export interface CanvasObject {
   id: string;
@@ -28,7 +29,8 @@ interface CanvasSurfaceProps {
   width: number;
   height: number;
   objects: readonly CanvasObject[];
-  // The URL of an image object's content, or undefined to leave it empty.
+  // The URL of an image or video object's content, or undefined to leave it
+  // empty.
   mediaSource?: (content: string) => string | undefined;
   // The editor selects an object by clicking it; the overlay passes none.
   onSelect?: (objectId: string) => void;
@@ -80,6 +82,29 @@ function MediaImage({ src }: { src: string }) {
   );
 }
 
+// Hidden until its first frame loaded; a failed video leaves the box empty.
+// It never plays on its own, loops, or shows controls.
+function MediaVideo({ src }: { src: string }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <video
+      src={src}
+      muted
+      playsInline
+      preload="auto"
+      onLoadedData={() => setLoaded(true)}
+      onError={() => setLoaded(false)}
+      style={{
+        display: "block",
+        width: "100%",
+        height: "100%",
+        objectFit: "contain",
+        visibility: loaded ? "visible" : "hidden",
+      }}
+    />
+  );
+}
+
 function ObjectContent({
   object,
   mediaSource,
@@ -98,6 +123,11 @@ function ObjectContent({
     const src = mediaSource?.(object.content);
     // A new URL is a new image, which starts hidden again.
     return src === undefined ? null : <MediaImage key={src} src={src} />;
+  }
+  if (object.kind === "video") {
+    const src = mediaSource?.(object.content);
+    // A new URL is a new video, which starts hidden again.
+    return src === undefined ? null : <MediaVideo key={src} src={src} />;
   }
   return null;
 }

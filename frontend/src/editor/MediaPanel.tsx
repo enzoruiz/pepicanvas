@@ -33,7 +33,7 @@ const uploadMessages: Partial<Record<MediaError, string>> = {
 // Each names the rule the file broke (US-011 S6).
 const rejectionMessages: Partial<Record<MediaRejection, string>> = {
   unsupported_kind:
-    "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, or an audio or video file.",
+    "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
   invalid_metadata:
     "The file's type or dimensions could not be established from its content.",
   input_too_large: "This file is larger than the allowed size.",
@@ -51,6 +51,20 @@ const imageRejectionMessages: Partial<Record<MediaRejection, string>> = {
   input_too_large: "The file is larger than 10 000 000 bytes.",
   dimensions_exceeded:
     "Each image and GIF frame must be at most 4096×4096 pixels.",
+};
+// The video limits (US-012), named only for a file that declares a video
+// type.
+const videoRejectionMessages: Partial<Record<MediaRejection, string>> = {
+  unsupported_kind:
+    "Only MP4 video with H.264 and, optionally, AAC audio is supported.",
+  invalid_metadata:
+    "The video's codec, duration, or dimensions could not be established from its content.",
+  input_too_large: "The video is larger than 100 000 000 bytes.",
+  duration_exceeded: "The video is longer than 60 seconds.",
+  dimensions_exceeded:
+    "The video must be at most 1920×1080 pixels, in either orientation.",
+  stream_count_exceeded:
+    "The video may have one H.264 video stream and at most one AAC audio stream.",
 };
 
 // Answers after which the same operation may still be pending or was never
@@ -91,12 +105,13 @@ function uploadMessage(
 ): string {
   if (error === "media_rejected") {
     if (reason === undefined) return rejectedMessage;
-    const image = file.type.toLowerCase().startsWith("image/");
-    return (
-      (image ? imageRejectionMessages[reason] : undefined) ??
-      rejectionMessages[reason] ??
-      rejectedMessage
-    );
+    const type = file.type.toLowerCase();
+    const limits = type.startsWith("image/")
+      ? imageRejectionMessages
+      : type.startsWith("video/")
+        ? videoRejectionMessages
+        : {};
+    return limits[reason] ?? rejectionMessages[reason] ?? rejectedMessage;
   }
   return uploadMessages[error] ?? uploadFailedMessage;
 }

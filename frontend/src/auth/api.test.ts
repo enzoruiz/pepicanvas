@@ -1262,7 +1262,34 @@ describe("uploadMedia", () => {
     },
   );
 
-  it.each(["", "audio/mpeg", "video/mp4", "application/pdf", "text/plain"])(
+  it("declares an MP4 video and reports its canvas object", async () => {
+    replies.push(
+      json(201, {
+        ...uploaded,
+        kind: "video",
+        object_id: "dddddddddddddddddddddddddddddddd",
+      }),
+    );
+
+    expect(
+      await uploadMedia("csrf", tenantId, canvasId, {
+        operationId: "op-1",
+        referenceId: "ref-1",
+        file: new File(["1"], "clip.mp4", { type: "video/mp4" }),
+      }),
+    ).toStrictEqual({
+      ok: true,
+      value: {
+        assetId: "dddddddddddddddddddddddddddddddd",
+        kind: "video",
+        objectId: "dddddddddddddddddddddddddddddddd",
+        usage,
+      },
+    });
+    expect(calls[0].headers["Content-Type"]).toBe("video/mp4");
+  });
+
+  it.each(["", "audio/mpeg", "application/pdf", "text/plain"])(
     "sends the undeclared type for a file of type %o",
     async (type) => {
       replies.push(json(201, uploaded));
@@ -1284,6 +1311,24 @@ describe("uploadMedia", () => {
         operationId: "op-1",
         referenceId: "ref-1",
         file: new File(["<svg/>"], "x.svg", { type }),
+      });
+
+      expect(result).toStrictEqual({
+        ok: false,
+        error: "media_rejected",
+        reason: "unsupported_kind",
+      });
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each(["video/webm", "video/quicktime", "video/x-matroska"])(
+    "rejects the unsupported video type %s before any request",
+    async (type) => {
+      const result = await uploadMedia("csrf", tenantId, canvasId, {
+        operationId: "op-1",
+        referenceId: "ref-1",
+        file: new File(["1"], "clip", { type }),
       });
 
       expect(result).toStrictEqual({

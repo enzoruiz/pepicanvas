@@ -352,6 +352,14 @@ func gifOf(data []byte, width, height int) media.Inspection {
 	}
 }
 
+// videoOf is a one-second MP4 whose frames all measure width x height.
+func videoOf(data []byte, width, height int) media.Inspection {
+	return media.Inspection{
+		Kind: media.KindVideo, MediaType: "video/mp4", InputBytes: int64(len(data)), StreamCount: 1,
+		Dimensions: media.Dimensions{Width: width, Height: height}, Duration: time.Second,
+	}
+}
+
 // dimensionsRejection obtains a real rejection from the acceptance contract.
 func dimensionsRejection(t *testing.T) *media.Rejection {
 	t.Helper()
@@ -801,6 +809,41 @@ func TestUploadPipeline(t *testing.T) {
 				return ctx
 			},
 			verify: func(t *testing.T, err error) { wantRejection(t, err, media.RejectionDecodeFailed) },
+		},
+		{
+			// US-012 S7: a video without a decoded size creates no object.
+			name: "video without a decoded size",
+			setup: func(t *testing.T, f *fixture) context.Context {
+				f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 0, 0), nil })
+				return ctx
+			},
+			verify: func(t *testing.T, err error) { wantRejection(t, err, media.RejectionInvalidMetadata) },
+		},
+		{
+			name: "video whose inspected size differs from declared",
+			setup: func(t *testing.T, f *fixture) context.Context {
+				f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) {
+					inspection := videoOf(data, 640, 360)
+					inspection.InputBytes++
+					return inspection, nil
+				})
+				return ctx
+			},
+			verify: func(t *testing.T, err error) { wantRejection(t, err, media.RejectionInvalidMetadata) },
+		},
+		{
+			name:     "declared MP4 of an image",
+			declared: "video/mp4",
+			verify:   func(t *testing.T, err error) { wantRejection(t, err, media.RejectionTypeMismatch) },
+		},
+		{
+			name:     "video inspection cancelled by the request",
+			declared: "video/mp4",
+			setup: func(t *testing.T, f *fixture) context.Context {
+				f.inspector.block()
+				return cancelWhenStarted(t, f.inspector.started)
+			},
+			verify: wantCancelled,
 		},
 		{
 			name: "GIF without decoded frames",
@@ -1422,8 +1465,109 @@ func TestUploadCreatesItsImageObject(t *testing.T) {
 	}
 }
 
-// US-011 S8: a replacement moves its reference and creates no object; audio
-// and video keep the asset-only behavior until US-012.
+// US-012 S8, S9, S14: a non-replacing video upload creates one video object,
+// on top, fitted to the canvas with its aspect preserved, in the completion's
+// transaction. A retry returns the same asset and object without a second
+// object, a different upload under the same operation ID is rejected, and a
+// replacement moves its reference without an object.
+func TestUploadCreatesItsVideoObject(t *testing.T) {
+	srv := startServer(t)
+	ctx := context.Background()
+	cases := []struct {
+		name          string
+		declared      string
+		width, height int
+		want          canvas.Transform
+	}{
+		{name: "declared MP4 at its natural size", declared: "video/mp4", width: 640, height: 360, want: canvas.Transform{X: 640, Y: 360, Width: 640, Height: 360}},
+		{name: "undeclared landscape 1920x1080 fills the canvas", width: 1920, height: 1080, want: canvas.Transform{Width: 1920, Height: 1080}},
+		{name: "portrait 1080x1920 fits by height", declared: "video/mp4", width: 1080, height: 1920, want: canvas.Transform{X: 656, Width: 608, Height: 1080}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := srv.fixture(t)
+			text, err := f.canvases.Apply(ctx, f.canvasKey(), canvas.Operation{ID: "text-1"},
+				canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
+			if err != nil {
+				t.Fatalf("create text object: %v", err)
+			}
+			textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
+			f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) {
+				return videoOf(data, tc.width, tc.height), nil
+			})
+			req := f.request("hello", "ref-1")
+			req.DeclaredType = tc.declared
+			result := f.mustUpload(t, req)
+			reserved := f.reservation(t, req)
+			want := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: media.KindVideo, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
+			if result != want {
+				t.Fatalf("Upload = %+v, want %+v", result, want)
+			}
+			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: tc.want, Z: 2}
+			f.wantCanvas(t, 2, textObject, object)
+			f.wantServed(t, result.AssetID, "hello")
+
+			for range 2 {
+				retry := req
+				retry.Body = strings.NewReader("hello")
+				if again := f.mustUpload(t, retry); again != result {
+					t.Fatalf("retry = %+v, want %+v", again, result)
+				}
+			}
+			conflicting := req
+			conflicting.ReferenceID = "ref-2"
+			conflicting.Body = strings.NewReader("hello")
+			if _, err := f.uploads.Upload(ctx, conflicting); !errors.Is(err, media.ErrOperationConflict) {
+				t.Fatalf("different upload under the same operation = %v, want ErrOperationConflict", err)
+			}
+			f.wantCanvas(t, 2, textObject, object)
+			f.wantUsage(t, 5, 0)
+			if keys := f.storage.putKeys(); len(keys) != 1 || f.storage.objectCount() != 1 {
+				t.Fatalf("storage puts = %v with %d objects, want one", keys, f.storage.objectCount())
+			}
+		})
+	}
+
+	t.Run("replacement creates none", func(t *testing.T) {
+		f := srv.fixture(t)
+		f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 640, 360), nil })
+		original := f.mustUpload(t, f.request("hello", "ref-1"))
+		videoObject := canvas.Object{ID: original.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 640, Y: 360, Width: 640, Height: 360}, Z: 1}
+		req := f.request("goodbye", "ref-1")
+		req.Replace = true
+		replaced := f.mustUpload(t, req)
+		if replaced.ObjectID != "" || replaced.AssetID == original.AssetID || replaced.Kind != media.KindVideo {
+			t.Fatalf("replacement = %+v, want a new video asset without an object", replaced)
+		}
+		retry := req
+		retry.Body = strings.NewReader("goodbye")
+		if again := f.mustUpload(t, retry); again != replaced {
+			t.Fatalf("retry of the replacement = %+v, want %+v", again, replaced)
+		}
+		f.wantCanvas(t, 1, videoObject)
+		f.wantUsage(t, 7, 0)
+	})
+
+	// US-012 S7: a failed video completion creates no object of its own.
+	t.Run("failed completion creates none", func(t *testing.T) {
+		f := srv.fixture(t)
+		first := f.mustUpload(t, f.request("first", "ref-1"))
+		f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 640, 360), nil })
+		req := f.request("second", "ref-1")
+		if _, err := f.uploads.Upload(ctx, req); !errors.Is(err, media.ErrReferenceExists) {
+			t.Fatalf("Upload = %v, want ErrReferenceExists", err)
+		}
+		f.wantUsage(t, 5, 0)
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantGone(t, f.reservation(t, req))
+		if f.storage.objectCount() != 1 {
+			t.Fatalf("storage holds %d objects, want only the first", f.storage.objectCount())
+		}
+	})
+}
+
+// US-011 S8: a replacement moves its reference and creates no object, and
+// audio creates none (US-014).
 func TestUploadWithoutAnImageObject(t *testing.T) {
 	srv := startServer(t)
 
@@ -1445,15 +1589,11 @@ func TestUploadWithoutAnImageObject(t *testing.T) {
 		f.wantUsage(t, 7, 0)
 	})
 
-	for _, kind := range []media.Kind{media.KindAudio, media.KindVideo} {
+	for _, kind := range []media.Kind{media.KindAudio} {
 		t.Run(string(kind), func(t *testing.T) {
 			f := srv.fixture(t)
 			f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) {
-				inspection := media.Inspection{Kind: kind, MediaType: "application/octet-stream", InputBytes: int64(len(data)), StreamCount: 1, Duration: time.Second}
-				if kind == media.KindVideo {
-					inspection.Dimensions = media.Dimensions{Width: 640, Height: 360}
-				}
-				return inspection, nil
+				return media.Inspection{Kind: kind, MediaType: "application/octet-stream", InputBytes: int64(len(data)), StreamCount: 1, Duration: time.Second}, nil
 			})
 			req := f.request("hello", "ref-1")
 			result := f.mustUpload(t, req)

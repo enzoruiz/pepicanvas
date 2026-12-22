@@ -72,6 +72,8 @@ func TestValidateCommandAcceptsWellFormedCommands(t *testing.T) {
 		media.Complete{AssetID: "asset-1", ReferenceID: "object-1", Kind: media.KindVideo},
 		media.Complete{AssetID: "asset-1", ReferenceID: "object-1", Kind: media.KindImage, Object: true, ObjectWidth: 1, ObjectHeight: 1},
 		media.Complete{AssetID: "asset-1", ReferenceID: "object-1", Kind: media.KindGIF, Object: true, ObjectWidth: media.MaxObjectSide, ObjectHeight: media.MaxObjectSide},
+		// US-012 S8: a video completion creates its video object.
+		media.Complete{AssetID: "asset-1", ReferenceID: "object-1", Kind: media.KindVideo, Object: true, ObjectWidth: 1920, ObjectHeight: 1080},
 		media.Abandon{AssetID: "asset-1", Reason: media.AbandonCancelled},
 		media.Abandon{AssetID: "asset-1", Reason: media.AbandonFailed},
 		media.Abandon{AssetID: "asset-1", Reason: media.AbandonRejected, Rejection: media.RejectionDimensionsExceeded},
@@ -117,6 +119,8 @@ func TestValidateCommandRejectsMalformedInput(t *testing.T) {
 		{"object taller than an object may be", key, operation, media.Complete{AssetID: "a", ReferenceID: "o", Kind: media.KindImage, Object: true, ObjectWidth: 5, ObjectHeight: media.MaxObjectSide + 1}},
 		{"size without object", key, operation, media.Complete{AssetID: "a", ReferenceID: "o", Kind: media.KindImage, ObjectWidth: 5, ObjectHeight: 5}},
 		{"width without object", key, operation, media.Complete{AssetID: "a", ReferenceID: "o", Kind: media.KindImage, ObjectWidth: 5}},
+		// Audio objects belong to US-014: no completion creates one yet.
+		{"audio with object", key, operation, media.Complete{AssetID: "a", ReferenceID: "o", Kind: media.KindAudio, Object: true, ObjectWidth: 5, ObjectHeight: 5}},
 		{"abandon without asset", key, operation, media.Abandon{Reason: media.AbandonFailed}},
 		{"abandon with unknown reason", key, operation, media.Abandon{AssetID: "a", Reason: "lost"}},
 		{"rejected abandon without code", key, operation, media.Abandon{AssetID: "a", Reason: media.AbandonRejected}},

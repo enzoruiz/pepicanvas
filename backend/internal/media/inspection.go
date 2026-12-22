@@ -116,9 +116,12 @@ func validateImageDimensions(dimensions Dimensions, limits Limits) error {
 	return nil
 }
 
+// validateVideoDimensions applies one long and one short side limit to both
+// orientations; the pixel check divides so it cannot overflow.
 func validateVideoDimensions(dimensions Dimensions, limits Limits) error {
-	if dimensions.Width > limits.MaxWidth || dimensions.Height > limits.MaxHeight ||
-		int64(dimensions.Width) > limits.MaxPixels/int64(dimensions.Height) {
+	long, short := max(dimensions.Width, dimensions.Height), min(dimensions.Width, dimensions.Height)
+	if long > limits.MaxVideoLongSide || short > limits.MaxVideoShortSide ||
+		int64(dimensions.Width) > limits.MaxVideoPixels/int64(dimensions.Height) {
 		return newRejection(RejectionDimensionsExceeded)
 	}
 	return nil

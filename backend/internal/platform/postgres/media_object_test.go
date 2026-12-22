@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -138,34 +139,117 @@ func TestMediaCompleteWithObjectCreatesItsObjectAndRecord(t *testing.T) {
 	wantUsage(t, store, pool, mediaA, 70, 0)
 }
 
-// US-011 S14: once the completion's operation is no longer retained, the same
-// command is a new one, and as for any completion of an asset that is
-// already ready, it is rejected without a second object.
-func TestMediaCompleteWithObjectAfterRetentionCreatesNothing(t *testing.T) {
-	const ttl = time.Minute
-	start := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
-	clock := &testClock{now: start}
-	store, pool := openMedia(t, pgtest.Start(t), []media.CanvasKey{mediaA},
-		postgres.WithMediaClock(clock.Now), postgres.WithMediaRetention(ttl), postgres.WithReservationTTL(time.Hour))
-	reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 40})
-	operation := nextMediaOperation()
-	command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindImage, Object: true, ObjectWidth: 16, ObjectHeight: 16}
-	completed := mustApplyMedia(t, store, mediaA, operation, command)
-	object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindImage, Content: "ref-1", Transform: canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}, Z: 1}
+// US-012 S8, S12, S14: the completion of a video upload creates a video
+// object, fitted to the canvas with its aspect preserved whatever its
+// orientation, with its create_object record in the same transaction; retries
+// replay it and a different command under the same operation conflicts.
+func TestMediaCompleteWithVideoObjectCreatesAVideoObjectAndRecord(t *testing.T) {
+	commits := &commitCounter{}
+	store, pool := openMedia(t, pgtest.Start(t), []media.CanvasKey{mediaA}, postgres.WithMediaCommitted(commits.record))
+	canvases := postgres.NewCanvasStore(pool)
+	ctx := context.Background()
+	// A canvas smaller than the video.
+	if _, err := canvases.Apply(ctx, mediaCanvas(mediaA), canvas.Operation{ID: "resize-1"}, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}}); err != nil {
+		t.Fatalf("resize canvas: %v", err)
+	}
+	var objects []canvas.Object
+	var records []objectRecord
+	for i, tc := range []struct {
+		name          string
+		width, height int
+		want          canvas.Transform
+	}{
+		{name: "landscape 1920x1080 keeps 16:9", width: 1920, height: 1080, want: canvas.Transform{Width: 1280, Height: 720}},
+		{name: "portrait 1080x1920 fits by height", width: 1080, height: 1920, want: canvas.Transform{X: 437, Width: 405, Height: 720}},
+	} {
+		reference := fmt.Sprintf("ref-%d", i+1)
+		reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 100})
+		commitsBefore := commits.of(mediaA)
+		operation := media.Operation{ID: fmt.Sprintf("upload-%d/complete", i+1), CorrelationID: fmt.Sprintf("corr-upload-%d", i+1)}
+		command := media.Complete{AssetID: reserved.AssetID, ReferenceID: reference, Kind: media.KindVideo, Object: true, ObjectWidth: tc.width, ObjectHeight: tc.height}
+		completed := mustApplyMedia(t, store, mediaA, operation, command)
+		want := media.Result{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: int64(100 * (i + 1))}}
+		if completed != want {
+			t.Fatalf("%s: Complete = %+v, want %+v", tc.name, completed, want)
+		}
+		if got := commits.of(mediaA); got != commitsBefore+1 {
+			t.Fatalf("%s: commit hook ran %d times for the completion, want once", tc.name, got-commitsBefore)
+		}
+		revision := int64(i + 2)
+		objects = append(objects, canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: reference, Transform: tc.want, Z: int64(i + 1)})
+		wantMediaCanvas(t, pool, mediaA, revision, objects...)
+		records = append(records, objectRecord{
+			revision: revision, operationID: operation.ID, correlationID: operation.CorrelationID, objectID: reserved.AssetID, z: int64(i + 1),
+			mutation: canvas.CreateObject{Kind: canvas.KindVideo, Content: reference, Transform: tc.want},
+		})
+		// The resize is the first mutation record.
+		if got := objectRecords(t, pool, mediaA); len(got) != len(records)+1 || !slices.Equal(got[1:], records) {
+			t.Fatalf("%s: outbox mutation records = %+v, want the resize and %+v", tc.name, got, records)
+		}
+		snapshot := mediaSnapshot(t, pool, mediaA)
 
-	clock.Set(start.Add(ttl - time.Microsecond))
-	if replay := mustApplyMedia(t, store, mediaA, operation, command); replay != completed {
-		t.Fatalf("retry just before expiry = %+v, want %+v", replay, completed)
+		for _, retry := range []media.Complete{command, {AssetID: reserved.AssetID, ReferenceID: reference, Kind: media.KindVideo, Object: true, ObjectWidth: 1, ObjectHeight: 1}} {
+			if again := mustApplyMedia(t, store, mediaA, media.Operation{ID: operation.ID, CorrelationID: "corr-reconnected"}, retry); again != completed {
+				t.Fatalf("%s: retry %+v = %+v, want the committed %+v", tc.name, retry, again, completed)
+			}
+		}
+		for _, conflicting := range []media.Command{
+			media.Complete{AssetID: reserved.AssetID, ReferenceID: reference, Kind: media.KindVideo},
+			media.Complete{AssetID: reserved.AssetID, ReferenceID: reference, Kind: media.KindImage, Object: true, ObjectWidth: tc.width, ObjectHeight: tc.height},
+			media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-other", Kind: media.KindVideo, Object: true, ObjectWidth: tc.width, ObjectHeight: tc.height},
+		} {
+			if result, err := store.Apply(ctx, mediaA, operation, conflicting); !errors.Is(err, media.ErrOperationConflict) {
+				t.Fatalf("%s: %+v under the used operation = %+v, %v; want ErrOperationConflict", tc.name, conflicting, result, err)
+			}
+		}
+		if got := mediaSnapshot(t, pool, mediaA); got != snapshot {
+			t.Fatalf("%s: retries changed the canvas:\n got %+v\nwant %+v", tc.name, got, snapshot)
+		}
+		if got := commits.of(mediaA); got != commitsBefore+1 {
+			t.Fatalf("%s: commit hook ran %d times, want once: replays and conflicts commit nothing", tc.name, got-commitsBefore)
+		}
 	}
-	clock.Set(start.Add(ttl))
-	if result, err := store.Apply(context.Background(), mediaA, operation, command); !errors.Is(err, media.ErrNotFound) {
-		t.Fatalf("retry after expiry = %+v, %v; want ErrNotFound", result, err)
+	wantUsage(t, store, pool, mediaA, 200, 0)
+}
+
+// US-011 S14, US-012 S14: once the completion's operation is no longer
+// retained, the same command is a new one, and as for any completion of an
+// asset that is already ready, it is rejected without a second object.
+func TestMediaCompleteWithObjectAfterRetentionCreatesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		kind   media.Kind
+		object canvas.Kind
+	}{
+		{media.KindImage, canvas.KindImage},
+		{media.KindVideo, canvas.KindVideo},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			const ttl = time.Minute
+			start := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+			clock := &testClock{now: start}
+			store, pool := openMedia(t, pgtest.Start(t), []media.CanvasKey{mediaA},
+				postgres.WithMediaClock(clock.Now), postgres.WithMediaRetention(ttl), postgres.WithReservationTTL(time.Hour))
+			reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 40})
+			operation := nextMediaOperation()
+			command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: tc.kind, Object: true, ObjectWidth: 16, ObjectHeight: 16}
+			completed := mustApplyMedia(t, store, mediaA, operation, command)
+			object := canvas.Object{ID: reserved.AssetID, Kind: tc.object, Content: "ref-1", Transform: canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}, Z: 1}
+
+			clock.Set(start.Add(ttl - time.Microsecond))
+			if replay := mustApplyMedia(t, store, mediaA, operation, command); replay != completed {
+				t.Fatalf("retry just before expiry = %+v, want %+v", replay, completed)
+			}
+			clock.Set(start.Add(ttl))
+			if result, err := store.Apply(context.Background(), mediaA, operation, command); !errors.Is(err, media.ErrNotFound) {
+				t.Fatalf("retry after expiry = %+v, %v; want ErrNotFound", result, err)
+			}
+			wantMediaCanvas(t, pool, mediaA, 1, object)
+			if records := objectRecords(t, pool, mediaA); len(records) != 1 {
+				t.Fatalf("outbox mutation records = %+v, want one", records)
+			}
+			wantUsage(t, store, pool, mediaA, 40, 0)
+		})
 	}
-	wantMediaCanvas(t, pool, mediaA, 1, object)
-	if records := objectRecords(t, pool, mediaA); len(records) != 1 {
-		t.Fatalf("outbox mutation records = %+v, want one", records)
-	}
-	wantUsage(t, store, pool, mediaA, 40, 0)
 }
 
 // US-011 S7, US-016 S9: an object-creating completion of a missing canvas or
@@ -195,10 +279,10 @@ func TestMediaCompleteWithObjectNeedsAnActiveCanvas(t *testing.T) {
 	runErr(t, store, missing, media.Complete{AssetID: pending.AssetID, ReferenceID: "ref-2", Kind: media.KindImage, Object: true, ObjectWidth: 16, ObjectHeight: 16}, media.ErrNotFound)
 }
 
-// The object-creating completion locks the canvas before the quota while
-// every other media command locks the quota and then writes usage records
-// that reference the canvas. Interleaving both, and canvas mutations, on one
-// canvas must neither deadlock nor lose an effect.
+// The object-creating completion, of an image or a video, locks the canvas
+// before the quota while every other media command locks the quota and then
+// writes usage records that reference the canvas. Interleaving both, and
+// canvas mutations, on one canvas must neither deadlock nor lose an effect.
 func TestConcurrentObjectCompletionsReservationsAndMutationsCommit(t *testing.T) {
 	store, pool := openMedia(t, pgtest.Start(t), []media.CanvasKey{mediaA})
 	canvases := postgres.NewCanvasStore(pool)
@@ -214,7 +298,11 @@ func TestConcurrentObjectCompletionsReservationsAndMutationsCommit(t *testing.T)
 					return
 				}
 				reference := "ref-" + reserved.AssetID
-				if _, err := store.Apply(ctx, mediaA, nextMediaOperation(), media.Complete{AssetID: reserved.AssetID, ReferenceID: reference, Kind: media.KindImage, Object: true, ObjectWidth: 16, ObjectHeight: 16}); err != nil {
+				kind := media.KindImage
+				if w%2 == 1 {
+					kind = media.KindVideo
+				}
+				if _, err := store.Apply(ctx, mediaA, nextMediaOperation(), media.Complete{AssetID: reserved.AssetID, ReferenceID: reference, Kind: kind, Object: true, ObjectWidth: 16, ObjectHeight: 16}); err != nil {
 					t.Errorf("worker %d Complete: %v", w, err)
 					return
 				}

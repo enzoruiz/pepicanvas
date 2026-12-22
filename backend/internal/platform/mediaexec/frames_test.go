@@ -25,6 +25,11 @@ func TestMergeGIFFramesRequiresExactlyOnePositiveDimensionPerDeclaredFrame(t *te
 		{name: "missing height", json: `{"frames":[{"width":10},{"width":30,"height":40}]}`},
 		{name: "malformed JSON", json: `{"frames":`},
 		{name: "trailing JSON", json: `{"frames":[]} {}`},
+		// x264 stores its version in an SEI message of the first frame; the
+		// probe lists frame side data without any of its entries.
+		{name: "frame with empty side data", json: `{"frames":[{"width":10,"height":20,"side_data_list":[{}]},{"width":10,"height":20}]}`, want: []media.Dimensions{{Width: 10, Height: 20}, {Width: 10, Height: 20}}},
+		{name: "side data with an entry", json: `{"frames":[{"width":10,"height":20,"side_data_list":[{"side_data_type":"SEI"}]},{"width":10,"height":20}]}`},
+		{name: "unknown frame field", json: `{"frames":[{"width":10,"height":20,"pix_fmt":"yuv420p"},{"width":10,"height":20}]}`},
 	}
 
 	for _, tt := range tests {

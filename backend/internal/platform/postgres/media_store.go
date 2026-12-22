@@ -37,9 +37,9 @@ const expiryOperationID = "reservation-expiry"
 // bumps its usage version and writes one media usage outbox record, so the
 // realtime actor learns every committed usage (CTRL-CONS-01).
 //
-// A Complete with Object also creates the asset's canvas image object, bumps
-// the canvas revision, and writes its create_object outbox record in the same
-// transaction. It locks the canvas row before the quota row: MediaStore and
+// A Complete with Object also creates the asset's canvas image or video
+// object, bumps the canvas revision, and writes its create_object outbox
+// record in the same transaction. It locks the canvas row before the quota row: MediaStore and
 // CanvasStore take their row locks in the order canvas -> quota -> tenant,
 // and CanvasStore never takes the quota lock.
 type MediaStore struct {
@@ -206,7 +206,7 @@ func (s *MediaStore) Apply(ctx context.Context, key media.CanvasKey, operation m
 			return err
 		}
 		if complete.Object {
-			if err := createImageObject(ctx, q, key, operation, complete, area, now); err != nil {
+			if err := createMediaObject(ctx, q, key, operation, complete, area, now); err != nil {
 				return err
 			}
 			result.ObjectID = complete.AssetID
@@ -515,15 +515,20 @@ func lockCanvasArea(ctx context.Context, q *db.Queries, key media.CanvasKey) (ca
 	return canvas.Dimensions{Width: int(row.Width), Height: int(row.Height)}, nil
 }
 
-// createImageObject inserts the image object of an object-creating
-// completion: its ID is the asset ID and its content the reference, fitted
-// into the locked canvas area and placed on top, with the create_object
-// outbox record under the media operation, as CanvasStore.Apply writes for a
-// canvas.CreateObject.
-func createImageObject(ctx context.Context, q *db.Queries, key media.CanvasKey, operation media.Operation, c media.Complete, area canvas.Dimensions, now time.Time) error {
+// createMediaObject inserts the object of an object-creating completion, an
+// image object for an image or a GIF and a video object for a video: its ID
+// is the asset ID and its content the reference, fitted into the locked
+// canvas area with its aspect preserved and placed on top, with the
+// create_object outbox record under the media operation, as CanvasStore.Apply
+// writes for a canvas.CreateObject. Video playback is not stored.
+func createMediaObject(ctx context.Context, q *db.Queries, key media.CanvasKey, operation media.Operation, c media.Complete, area canvas.Dimensions, now time.Time) error {
 	canvasKey := canvas.Key{TenantID: key.TenantID, CanvasID: key.CanvasID}
 	canvasOperation := canvas.Operation{ID: operation.ID, CorrelationID: operation.CorrelationID}
-	mutation := canvas.CreateObject{Kind: canvas.KindImage, Content: c.ReferenceID, Transform: canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)}
+	objectKind := canvas.KindImage
+	if c.Kind == media.KindVideo {
+		objectKind = canvas.KindVideo
+	}
+	mutation := canvas.CreateObject{Kind: objectKind, Content: c.ReferenceID, Transform: canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)}
 	if err := canvas.Validate(canvasKey, canvasOperation, mutation); err != nil {
 		return err
 	}
