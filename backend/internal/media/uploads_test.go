@@ -1382,11 +1382,11 @@ func TestUploadCreatesItsImageObject(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := srv.fixture(t)
 			text, err := f.canvases.Apply(ctx, f.canvasKey(), canvas.Operation{ID: "text-1"},
-				canvas.CreateObject{Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}})
+				canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 			if err != nil {
 				t.Fatalf("create text object: %v", err)
 			}
-			textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
+			textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
 			f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return tc.inspect(data), nil })
 			req := f.request("hello", "ref-1")
 			req.DeclaredType = tc.declared

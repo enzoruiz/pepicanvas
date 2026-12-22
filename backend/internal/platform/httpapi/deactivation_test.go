@@ -222,7 +222,7 @@ func TestDeactivationCutsTheTenantCanvasRoute(t *testing.T) {
 	for _, tenant := range []map[string]any{a, b} {
 		key := canvas.Key{TenantID: tenant["tenant_id"].(string), CanvasID: tenant["canvas_id"].(string)}
 		e.canvases.byID[key] = canvas.Canvas{Key: key, Dimensions: canvas.Dimensions{Width: 1280, Height: 720}, Revision: 4, Objects: []canvas.Object{
-			{ID: "obj-1", Kind: canvas.KindText, Content: "content of " + key.TenantID, Transform: canvas.Transform{X: 5, Y: 6, Width: 10, Height: 20}, Z: 1},
+			{ID: "obj-1", Kind: canvas.KindText, Content: "content of " + key.TenantID, TextSize: 48, Transform: canvas.Transform{X: 5, Y: 6, Width: 10, Height: 20}, Z: 1},
 		}}
 	}
 	pathOf := func(tenant map[string]any) string {

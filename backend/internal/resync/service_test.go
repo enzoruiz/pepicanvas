@@ -96,12 +96,12 @@ func newFixture(t *testing.T, answers ...access.Request) *fixture {
 		answers = []access.Request{viewer(access.RoleModerator, "tenant-a", "tenant-a")}
 	}
 	stored := canvas.Canvas{Key: keyA, Dimensions: canvas.DefaultDimensions, Revision: 4, Objects: []canvas.Object{
-		{ID: "text", Kind: canvas.KindText, Content: "hello", Transform: place, Z: 1},
+		{ID: "text", Kind: canvas.KindText, Content: "hello", TextSize: 48, Transform: place, Z: 1},
 		{ID: "video", Kind: canvas.KindVideo, Content: "asset-v", Transform: place, Z: 2},
 		{ID: "audio", Kind: canvas.KindAudio, Content: "asset-a", Transform: place, Z: 3},
 	}}
 	other := stored
-	other.Key, other.Objects = keyB, []canvas.Object{{ID: "secret", Kind: canvas.KindText, Content: "tenant b", Transform: place, Z: 1}}
+	other.Key, other.Objects = keyB, []canvas.Object{{ID: "secret", Kind: canvas.KindText, Content: "tenant b", TextSize: 48, Transform: place, Z: 1}}
 	f := &fixture{
 		store:  &memStore{canvases: map[canvas.Key]canvas.Canvas{keyA: stored, keyB: other}},
 		facts:  &facts{answers: answers},

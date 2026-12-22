@@ -40,8 +40,16 @@ type process struct {
 	done chan error
 }
 
-// start runs the binary and waits for its "listening" log record.
+// start runs the binary and waits for its "ready" log record: requests
+// before it answer 503.
 func start(t *testing.T, bin string, env ...string) *process {
+	t.Helper()
+	return startUntil(t, bin, "ready", env...)
+}
+
+// startUntil runs the binary and waits for its first log record with msg
+// and an addr.
+func startUntil(t *testing.T, bin, msg string, env ...string) *process {
 	t.Helper()
 	cmd := exec.Command(bin)
 	cmd.Env = append(os.Environ(), env...)
@@ -61,8 +69,13 @@ func start(t *testing.T, bin string, env ...string) *process {
 			line := scanner.Text()
 			p.logs.WriteString(line + "\n")
 			var record map[string]any
-			if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == "listening" {
-				addr <- record["addr"].(string)
+			if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == msg {
+				if a, ok := record["addr"].(string); ok {
+					select {
+					case addr <- a:
+					default:
+					}
+				}
 			}
 		}
 		p.done <- cmd.Wait()
@@ -72,7 +85,7 @@ func start(t *testing.T, bin string, env ...string) *process {
 	case a := <-addr:
 		p.addr = a
 	case err := <-p.done:
-		t.Fatalf("server exited before listening: %v\n%s", err, p.logs)
+		t.Fatalf("server exited before %s: %v\n%s", msg, err, p.logs)
 	case <-time.After(30 * time.Second):
 		t.Fatalf("server did not start\n%s", p.logs)
 	}
@@ -289,10 +302,30 @@ func TestServerRefusesToStartWithInvalidConfiguration(t *testing.T) {
 	for name, value := range invalidPolls {
 		cases[name] = []string{unreachable, "PEPICANVAS_ALLOWED_ORIGIN=" + origin, "PEPICANVAS_CUT_RELAY_POLL_INTERVAL=" + value}
 	}
+	// TE-016 S4: the shutdown budget and drain window are bounded Go
+	// durations; a bad one stops the process before it listens.
+	invalidShutdown := map[string]struct {
+		env  []string
+		want string
+	}{
+		"budget without a unit": {[]string{"PEPICANVAS_SHUTDOWN_BUDGET=5"}, "PEPICANVAS_SHUTDOWN_BUDGET must be a duration from 1s to 60s"},
+		"budget below 1s":       {[]string{"PEPICANVAS_SHUTDOWN_BUDGET=500ms"}, "PEPICANVAS_SHUTDOWN_BUDGET must be a duration from 1s to 60s"},
+		"budget over 60s":       {[]string{"PEPICANVAS_SHUTDOWN_BUDGET=61s"}, "PEPICANVAS_SHUTDOWN_BUDGET must be a duration from 1s to 60s"},
+		"negative budget":       {[]string{"PEPICANVAS_SHUTDOWN_BUDGET=-1s"}, "PEPICANVAS_SHUTDOWN_BUDGET must be a duration from 1s to 60s"},
+		"drain without a unit":  {[]string{"PEPICANVAS_SHUTDOWN_DRAIN=1"}, "PEPICANVAS_SHUTDOWN_DRAIN must be a non-negative duration shorter than the shutdown budget"},
+		"negative drain":        {[]string{"PEPICANVAS_SHUTDOWN_DRAIN=-1s"}, "PEPICANVAS_SHUTDOWN_DRAIN must be a non-negative duration shorter than the shutdown budget"},
+		"drain of the default":  {[]string{"PEPICANVAS_SHUTDOWN_DRAIN=5s"}, "PEPICANVAS_SHUTDOWN_DRAIN must be a non-negative duration shorter than the shutdown budget"},
+		"drain of the budget":   {[]string{"PEPICANVAS_SHUTDOWN_BUDGET=2s", "PEPICANVAS_SHUTDOWN_DRAIN=2s"}, "PEPICANVAS_SHUTDOWN_DRAIN must be a non-negative duration shorter than the shutdown budget"},
+	}
+	for name, c := range invalidShutdown {
+		cases[name] = append([]string{unreachable, "PEPICANVAS_ALLOWED_ORIGIN=" + origin}, c.env...)
+	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command(bin)
-			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+			// The listener opens before PostgreSQL, so an unreachable
+			// database is refused after listening, on a free port.
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "PEPICANVAS_LISTEN_ADDR=127.0.0.1:0"}, env...)
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
 			if err == nil || !errorsAs(err, &exit) || exit.ExitCode() != 1 {
@@ -301,7 +334,7 @@ func TestServerRefusesToStartWithInvalidConfiguration(t *testing.T) {
 			if strings.Contains(string(out), "hunter2-decoy") {
 				t.Fatalf("output echoes the database password:\n%s", out)
 			}
-			if strings.Contains(string(out), `"msg":"listening"`) {
+			if name != "unreachable db" && strings.Contains(string(out), `"msg":"listening"`) {
 				t.Fatalf("the server listened with an invalid configuration:\n%s", out)
 			}
 			if _, invalid := invalidOrigins[name]; invalid &&
@@ -311,6 +344,13 @@ func TestServerRefusesToStartWithInvalidConfiguration(t *testing.T) {
 			if _, invalid := invalidPolls[name]; invalid &&
 				(!strings.Contains(string(out), "PEPICANVAS_CUT_RELAY_POLL_INTERVAL must be a positive duration") || strings.Contains(string(out), "127.0.0.1:1")) {
 				t.Fatalf("the poll interval was not rejected before the database was opened:\n%s", out)
+			}
+			if c, invalid := invalidShutdown[name]; invalid &&
+				(!strings.Contains(string(out), c.want) || strings.Contains(string(out), "127.0.0.1:1")) {
+				t.Fatalf("the shutdown configuration was not rejected before the database was opened:\n%s", out)
+			}
+			if name == "unreachable db" && strings.Contains(string(out), `"msg":"ready"`) {
+				t.Fatalf("the server got ready without PostgreSQL:\n%s", out)
 			}
 			if c, invalid := invalidMedia[name]; invalid {
 				for _, want := range c.want {
@@ -671,8 +711,8 @@ func TestOperatorDeactivatesAndReactivatesAcrossRestart(t *testing.T) {
 	}
 	// S5: the canvas keeps its objects through deactivation.
 	seed(t, dsn,
-		"INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z) VALUES ('"+
-			a["tenant_id"].(string)+"', '"+a["canvas_id"].(string)+"', 'obj-1', 'text', 'kept', 5, 6, 100, 40, 0, 1)",
+		"INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z) VALUES ('"+
+			a["tenant_id"].(string)+"', '"+a["canvas_id"].(string)+"', 'obj-1', 'text', 'kept', 48, 5, 6, 100, 40, 0, 1)",
 		"UPDATE canvases SET revision = 1, next_z = 2 WHERE tenant_id = '"+a["tenant_id"].(string)+"'",
 	)
 	alicePath := "/api/tenants/" + a["tenant_id"].(string) + "/canvases/" + a["canvas_id"].(string)

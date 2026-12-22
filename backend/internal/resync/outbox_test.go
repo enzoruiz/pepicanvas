@@ -93,7 +93,7 @@ func TestReplicaFollowsTheOutboxAndResyncsWhileThePublisherIsStopped(t *testing.
 	if err := publisher.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	second := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindText, Content: "late", Transform: canvas.Transform{Width: 1, Height: 1}})
+	second := pgApply(t, store, key, canvas.CreateObject{Kind: canvas.KindText, Content: "late", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	pgApply(t, store, key, canvas.DeleteObject{ObjectID: created.ObjectID})
 	pending, err := events.Pending(ctx, key, 10)
 	if err != nil || len(pending) != 2 {

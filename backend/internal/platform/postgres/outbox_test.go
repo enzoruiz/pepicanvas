@@ -61,6 +61,7 @@ func TestApplyWritesOneOutboxEventPerAcceptedMutation(t *testing.T) {
 	}{
 		{canvas.Operation{ID: "op-2", CorrelationID: "corr-2"}, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}}},
 		{canvas.Operation{ID: "op-3"}, canvas.SetContent{ObjectID: created.ObjectID, Content: "twice"}},
+		{canvas.Operation{ID: "op-3-text", CorrelationID: "corr-text"}, canvas.SetText{ObjectID: created.ObjectID, Content: "three\nlines\n", Size: 200}},
 		{canvas.Operation{ID: "op-4", CorrelationID: "corr-4"}, canvas.SetTransform{ObjectID: created.ObjectID, Transform: canvas.Transform{X: -9, Y: 8, Width: 7, Height: 6, Rotation: 12.345678901234567}}},
 		{canvas.Operation{ID: "op-5", CorrelationID: "corr-5"}, canvas.DeleteObject{ObjectID: created.ObjectID}},
 	}

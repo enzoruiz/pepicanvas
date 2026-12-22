@@ -290,12 +290,35 @@ func runtimeGo() string {
 	return strings.TrimPrefix(version, "go")
 }
 
-// persistJourney writes A's spans and log lines as a durable run under
+// persistJourney writes A's spans and log lines as a durable run.
+func persistJourney(t *testing.T, startedAt time.Time, id correlation.ID, spans []telemetry.SpanData, logLines []string) {
+	t.Helper()
+	var trace bytes.Buffer
+	for _, span := range spans {
+		line, err := json.Marshal(span)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace.Write(append(line, '\n'))
+	}
+	persistRun(t, journeyScenario, startedAt, id, []evidenceArtifact{
+		{name: "spans.jsonl", kind: "trace-spans", data: trace.Bytes()},
+		{name: "logs.jsonl", kind: "log-records", data: []byte(strings.Join(logLines, "\n") + "\n")},
+	})
+}
+
+// evidenceArtifact is one artifact of a persisted run.
+type evidenceArtifact struct {
+	name, kind string
+	data       []byte
+}
+
+// persistRun writes artifacts as a durable run of scenario under
 // PEPICANVAS_EVIDENCE_DIR, or a temp directory, recording FAIL when any
 // earlier check failed, and checks that the independent reader classifies it
 // accordingly: INCONCLUSIVE with version_mismatch:go when the test runs on a
-// Go release other than the pinned one.
-func persistJourney(t *testing.T, startedAt time.Time, id correlation.ID, spans []telemetry.SpanData, logLines []string) {
+// Go release other than the pinned one. It returns the run directory.
+func persistRun(t *testing.T, scenario string, startedAt time.Time, id correlation.ID, artifacts []evidenceArtifact) string {
 	t.Helper()
 	repo := filepath.Join("..", "..", "..")
 	pins, err := latency.LoadPins(filepath.Join(repo, "releases", "client-support-release.json"),
@@ -312,25 +335,16 @@ func persistJourney(t *testing.T, startedAt time.Time, id correlation.ID, spans 
 	versions := pins
 	versions.Go = runtimeGo()
 	writer, err := evidence.Begin(root, evidence.Run{
-		Scenario: journeyScenario, StartedAt: startedAt, CorrelationID: id,
+		Scenario: scenario, StartedAt: startedAt, CorrelationID: id,
 		Versions: versions, Role: "evidence-reader", RetentionDays: 30,
 	})
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
-	var trace bytes.Buffer
-	for _, span := range spans {
-		line, err := json.Marshal(span)
-		if err != nil {
-			t.Fatal(err)
+	for _, artifact := range artifacts {
+		if err := writer.Add(artifact.name, artifact.kind, artifact.data); err != nil {
+			t.Fatalf("Add %s: %v", artifact.name, err)
 		}
-		trace.Write(append(line, '\n'))
-	}
-	if err := writer.Add("spans.jsonl", "trace-spans", trace.Bytes()); err != nil {
-		t.Fatalf("Add spans: %v", err)
-	}
-	if err := writer.Add("logs.jsonl", "log-records", []byte(strings.Join(logLines, "\n")+"\n")); err != nil {
-		t.Fatalf("Add logs: %v", err)
 	}
 	result, want := evidence.ResultPass, evidence.Pass
 	var problems []string
@@ -346,11 +360,12 @@ func persistJourney(t *testing.T, startedAt time.Time, id correlation.ID, spans 
 		t.Fatalf("Complete: %v", err)
 	}
 	report := evidence.Check(writer.Dir(), pins, time.Now())
-	if report.Classification != want || report.Scenario != journeyScenario || report.Recorded != result ||
+	if report.Classification != want || report.Scenario != scenario || report.Recorded != result ||
 		!slices.Equal(report.Problems, problems) {
 		t.Fatalf("Check(%s) = %+v, want %s %v", writer.Dir(), report, want, problems)
 	}
 	t.Logf("evidence run %s", writer.Dir())
+	return writer.Dir()
 }
 
 // tornSpanLine is one exported span line of trace id.

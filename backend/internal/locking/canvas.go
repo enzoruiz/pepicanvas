@@ -15,6 +15,8 @@ func ProtectedObject(mutation canvas.Mutation) (objectID string, protected bool)
 		return m.ObjectID, true
 	case canvas.SetContent:
 		return m.ObjectID, true
+	case canvas.SetText:
+		return m.ObjectID, true
 	case canvas.DeleteObject:
 		return m.ObjectID, true
 	}

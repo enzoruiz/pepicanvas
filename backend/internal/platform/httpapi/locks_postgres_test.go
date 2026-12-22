@@ -103,7 +103,7 @@ func TestPostgresLockedMutationsCommitOnlyForTheHolder(t *testing.T) {
 
 	aliceLock := p.http.openLock(alice.signedIn, alice.path)
 	bobLock := p.http.openLock(bob, alice.path)
-	created, err := commit(bobLock, bobID, canvas.CreateObject{Kind: canvas.KindText, Content: "hello", Transform: canvas.Transform{Width: 100, Height: 40}})
+	created, err := commit(bobLock, bobID, canvas.CreateObject{Kind: canvas.KindText, Content: "hello", TextSize: 48, Transform: canvas.Transform{Width: 100, Height: 40}})
 	if err != nil || created.Revision != 1 {
 		t.Fatalf("unlocked CreateObject = %+v, %v; want revision 1", created, err)
 	}
@@ -132,7 +132,7 @@ func TestPostgresLockedMutationsCommitOnlyForTheHolder(t *testing.T) {
 		t.Fatalf("objects after the holder's delete = %d, want 0", n)
 	}
 
-	second, err := commit(aliceLock, aliceID, canvas.CreateObject{Kind: canvas.KindText, Content: "second", Transform: canvas.Transform{Width: 10, Height: 10}})
+	second, err := commit(aliceLock, aliceID, canvas.CreateObject{Kind: canvas.KindText, Content: "second", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestPostgresLockedMutationsCommitOnlyForTheHolder(t *testing.T) {
 	if _, err := locking.ApplyLocked(ctx, session, p.canvases, key, next(), canvas.SetContent{ObjectID: second.ObjectID, Content: "late"}); !errors.Is(err, locking.ErrDetached) {
 		t.Fatalf("protected commit after the cut: %v, want ErrDetached", err)
 	}
-	if _, err := locking.ApplyLocked(ctx, nil, p.canvases, key, next(), canvas.CreateObject{Kind: canvas.KindText, Content: "late", Transform: canvas.Transform{Width: 10, Height: 10}}); !errors.Is(err, canvas.ErrInactive) {
+	if _, err := locking.ApplyLocked(ctx, nil, p.canvases, key, next(), canvas.CreateObject{Kind: canvas.KindText, Content: "late", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}}); !errors.Is(err, canvas.ErrInactive) {
 		t.Fatalf("unprotected commit after the deactivation: %v, want ErrInactive", err)
 	}
 	expectRevision(second.Revision)
