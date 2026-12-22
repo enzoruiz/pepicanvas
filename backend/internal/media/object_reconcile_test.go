@@ -68,6 +68,17 @@ func isCommand[C media.Command](command media.Command) bool {
 	return ok
 }
 
+// objectUpload is a kind of upload that creates its canvas object: how it
+// inspects, how it is rejected, what it declares, and the object it creates.
+type objectUpload struct {
+	kind       media.Kind
+	declared   string
+	inspect    func(context.Context, []byte) (media.Inspection, error)
+	reject     func(context.Context, []byte) (media.Inspection, error)
+	objectKind canvas.Kind
+	placed     canvas.Transform
+}
+
 // US-012 S7, S9, S13 (CTRL-S3-01): a video upload interrupted at each
 // PostgreSQL and storage transition converges under reconciliation. Before
 // the completion commits, nothing is served and no object exists; once the
@@ -78,9 +89,33 @@ func isCommand[C media.Command](command media.Command) bool {
 // retry receives the same confirmed result; after a cleanup, a reconnecting
 // retry, no longer retained, is a new upload that succeeds once.
 func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
+	reconcileObjectUploadInterruptions(t, objectUpload{
+		kind: media.KindVideo, declared: "video/mp4",
+		inspect: func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 1080, 1920), nil },
+		reject: func(_ context.Context, data []byte) (media.Inspection, error) {
+			return videoOf(data, 0, 0), nil
+		},
+		objectKind: canvas.KindVideo, placed: canvas.Transform{X: 656, Width: 608, Height: 1080},
+	})
+}
+
+// US-014 S7, S9, S13 (CTRL-S3-01), S14: an audio upload interrupted at each
+// transition converges the same way, around its audio control.
+func TestReconcilerConvergesAfterEveryAudioUploadInterruption(t *testing.T) {
+	reconcileObjectUploadInterruptions(t, objectUpload{
+		kind: media.KindAudio, declared: "audio/wav",
+		inspect: func(_ context.Context, data []byte) (media.Inspection, error) { return audioOf(data, "audio/wav"), nil },
+		reject: func(context.Context, []byte) (media.Inspection, error) {
+			return media.Inspection{}, media.Reject(media.RejectionDecodeFailed)
+		},
+		objectKind: canvas.KindAudio, placed: canvas.Transform{Width: 1, Height: 1},
+	})
+}
+
+func reconcileObjectUploadInterruptions(t *testing.T, upload objectUpload) {
 	ctx := context.Background()
-	video := func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 1080, 1920), nil }
-	placed := canvas.Transform{X: 656, Width: 608, Height: 1080}
+	valid := upload.inspect
+	placed := upload.placed
 
 	for _, tc := range []struct {
 		name          string
@@ -92,17 +127,11 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 		quarantined   bool // an abandon committed before the crash
 		pendingBefore int64
 	}{
-		{name: "after the reservation commits", inspect: video, store: crashingStore{after: isCommand[media.Reserve]}, pendingBefore: 1},
-		{name: "after the bytes are stored", inspect: video, afterPut: true, stored: true, pendingBefore: 1},
-		{name: "before the completion commits", inspect: video, store: crashingStore{before: isCommand[media.Complete]}, stored: true, pendingBefore: 1},
-		{name: "after the completion commits", inspect: video, store: crashingStore{after: isCommand[media.Complete]}, stored: true, committed: true},
-		{
-			name: "after a rejected video's abandon commits",
-			inspect: func(_ context.Context, data []byte) (media.Inspection, error) {
-				return videoOf(data, 0, 0), nil
-			},
-			store: crashingStore{after: isCommand[media.Abandon]}, stored: true, quarantined: true,
-		},
+		{name: "after the reservation commits", inspect: valid, store: crashingStore{after: isCommand[media.Reserve]}, pendingBefore: 1},
+		{name: "after the bytes are stored", inspect: valid, afterPut: true, stored: true, pendingBefore: 1},
+		{name: "before the completion commits", inspect: valid, store: crashingStore{before: isCommand[media.Complete]}, stored: true, pendingBefore: 1},
+		{name: "after the completion commits", inspect: valid, store: crashingStore{after: isCommand[media.Complete]}, stored: true, committed: true},
+		{name: "after a rejected upload's abandon commits", inspect: upload.reject, store: crashingStore{after: isCommand[media.Abandon]}, stored: true, quarantined: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Each case has its own database: the reconciler scans every canvas.
@@ -115,7 +144,7 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			storage := &crashingStorage{fakeStorage: f.storage, afterPut: tc.afterPut}
 			crashing := media.NewUploads(&store, storage, f.inspector)
 			req := f.request("hello", "ref-1")
-			req.DeclaredType = "video/mp4"
+			req.DeclaredType = upload.declared
 			wantCrash(t, func() { _, _ = crashing.Upload(ctx, req) })
 			reserved := f.reservation(t, req)
 			if _, ok := f.storage.object(reserved.StorageKey); ok != tc.stored {
@@ -127,8 +156,8 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Run before the TTL: %v", err)
 			}
-			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Z: 1}
-			confirmed := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: media.KindVideo, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
+			object := canvas.Object{ID: reserved.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Z: 1}
+			confirmed := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: upload.kind, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
 			switch {
 			case tc.committed:
 				wantReport(t, report, media.Report{Complete: true})
@@ -200,16 +229,16 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			}
 
 			// S9: the operation is no longer retained, so the reconnecting
-			// retry, of a valid video, is a new upload with a new asset and
-			// one video object.
-			f.inspector.set(video)
+			// retry, of a valid file, is a new upload with a new asset and
+			// one object.
+			f.inspector.set(valid)
 			retry := req
 			retry.Body = strings.NewReader("hello")
 			again := f.mustUpload(t, retry)
-			if again.AssetID == reserved.AssetID || again.ObjectID != again.AssetID || again.Kind != media.KindVideo {
-				t.Fatalf("retry after the cleanup = %+v, want a new video asset and object", again)
+			if again.AssetID == reserved.AssetID || again.ObjectID != again.AssetID || again.Kind != upload.kind {
+				t.Fatalf("retry after the cleanup = %+v, want a new asset and object", again)
 			}
-			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Z: 1})
+			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: upload.objectKind, Content: "ref-1", Transform: placed, Z: 1})
 			f.wantServed(t, again.AssetID, "hello")
 			f.wantUsage(t, 5, 0)
 			if f.storage.objectCount() != 1 {

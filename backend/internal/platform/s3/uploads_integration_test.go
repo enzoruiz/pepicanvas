@@ -457,6 +457,138 @@ func TestVideoUploadsOverS3LeaveNothingRecoverable(t *testing.T) {
 	}
 }
 
+// US-014 S7, S8, S9, S14: over PostgreSQL and MinIO a confirmed audio upload
+// keeps its bytes and creates one audio control, its retry replays the same
+// result, and every failed, rejected, cancelled, or released audio leaves no
+// recoverable bytes, no object, and no quota.
+func TestAudioUploadsOverS3LeaveNothingRecoverable(t *testing.T) {
+	var mode string
+	inspector := fakeInspector{outcome: func(ctx context.Context, n int64) (media.Inspection, error) {
+		switch mode {
+		case "corrupt":
+			return media.Inspection{}, media.Reject(media.RejectionDecodeFailed)
+		case "timeout":
+			deadline, cancel := context.WithTimeout(ctx, time.Millisecond)
+			defer cancel()
+			<-deadline.Done()
+			return media.Inspection{}, deadline.Err()
+		}
+		return media.Inspection{Kind: media.KindAudio, MediaType: "audio/mpeg", InputBytes: n, StreamCount: 1, Duration: time.Second}, nil
+	}}
+	p := newPipeline(t, inspector)
+	data := random(t, 300<<10)
+	control := canvas.Transform{Width: 1, Height: 1}
+
+	mode = "accept"
+	req := p.request(data, nil)
+	req.DeclaredType = "audio/mpeg"
+	kept, err := p.uploads.Upload(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	if kept.Kind != media.KindAudio {
+		t.Fatalf("Upload = %+v, want audio", kept)
+	}
+	asset, err := p.store.Ready(context.Background(), uploadKey, kept.AssetID)
+	if err != nil {
+		t.Fatalf("Ready: %v", err)
+	}
+	p.ready[asset.StorageKey] = true
+	p.wantObject(t, kept, canvas.KindAudio, control)
+	baseline := p.usage(t)
+	if baseline.UsedBytes != int64(len(data)) || baseline.ReservedBytes != 0 {
+		t.Fatalf("usage = %+v, want the audio's bytes used", baseline)
+	}
+	keptObjects := p.objects(t)
+
+	t.Run("retry replays the confirmed result", func(t *testing.T) {
+		retry := req
+		retry.Body = bytes.NewReader(data)
+		if again, err := p.uploads.Upload(context.Background(), retry); err != nil || again != kept {
+			t.Fatalf("retry = %+v, %v; want %+v", again, err, kept)
+		}
+		if objects := p.objects(t); !slices.Equal(objects, keptObjects) {
+			t.Fatalf("canvas objects after the retry = %+v, want %+v", objects, keptObjects)
+		}
+		if keys := p.server.Keys(t); len(keys) != 1 || keys[0] != asset.StorageKey {
+			t.Fatalf("bucket keys after the retry = %v, want only %s", keys, asset.StorageKey)
+		}
+		if got := p.usage(t); got != baseline {
+			t.Fatalf("usage after the retry = %+v, want %+v", got, baseline)
+		}
+	})
+
+	t.Run("corrupt audio", func(t *testing.T) {
+		mode = "corrupt"
+		_, err := p.uploads.Upload(context.Background(), p.request(data, nil))
+		var rejection *media.Rejection
+		if !errors.As(err, &rejection) || rejection.Code() != media.RejectionDecodeFailed {
+			t.Fatalf("Upload = %v, want the decode rejection", err)
+		}
+		p.wantNothingRecoverable(t, "", p.storage.last(t), baseline)
+	})
+
+	t.Run("declared WAV type of an MP3", func(t *testing.T) {
+		mode = "accept"
+		mismatch := p.request(data, nil)
+		mismatch.DeclaredType = "audio/wav"
+		_, err := p.uploads.Upload(context.Background(), mismatch)
+		var rejection *media.Rejection
+		if !errors.As(err, &rejection) || rejection.Code() != media.RejectionTypeMismatch {
+			t.Fatalf("Upload = %v, want the type mismatch rejection", err)
+		}
+		p.wantNothingRecoverable(t, "", p.storage.last(t), baseline)
+	})
+
+	t.Run("cancelled while the body streams", func(t *testing.T) {
+		mode = "accept"
+		ctx, cancel := context.WithCancel(context.Background())
+		body := &stallingReader{prefix: bytes.NewReader(data[:128<<10]), started: make(chan struct{}, 1), release: make(chan struct{})}
+		defer close(body.release)
+		go func() { <-body.started; cancel() }()
+		if _, err := p.uploads.Upload(ctx, p.request(data, body)); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Upload = %v, want context.Canceled", err)
+		}
+		p.wantNothingRecoverable(t, "", p.storage.last(t), baseline)
+	})
+
+	t.Run("inspection times out", func(t *testing.T) {
+		mode = "timeout"
+		if _, err := p.uploads.Upload(context.Background(), p.request(data, nil)); err == nil {
+			t.Fatal("Upload = nil, want an error")
+		}
+		p.wantNothingRecoverable(t, "", p.storage.last(t), baseline)
+	})
+
+	t.Run("released audio after Sweep", func(t *testing.T) {
+		mode = "accept"
+		released := p.upload(t, data)
+		p.wantObject(t, released, canvas.KindAudio, control)
+		asset, err := p.store.Ready(context.Background(), uploadKey, released.AssetID)
+		if err != nil {
+			t.Fatalf("Ready: %v", err)
+		}
+		if _, err := p.store.Apply(context.Background(), uploadKey, media.Operation{ID: "detach-released-audio"},
+			media.Detach{ReferenceID: fmt.Sprintf("object-%d", p.seq)}); err != nil {
+			t.Fatalf("Detach: %v", err)
+		}
+		delete(p.ready, asset.StorageKey)
+		if _, err := p.uploads.Sweep(context.Background(), 10); err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		p.wantNothingRecoverable(t, released.AssetID, asset.StorageKey, baseline)
+	})
+
+	if _, _, err := p.uploads.Open(context.Background(), uploadKey, kept.AssetID); err != nil {
+		t.Fatalf("the kept audio is no longer served: %v", err)
+	}
+	// S7: no failed upload created an object; the released audio's control
+	// stays, since releasing a reference does not edit the canvas.
+	if objects := p.objects(t); len(objects) != len(keptObjects)+1 || !slices.Equal(objects[:len(keptObjects)], keptObjects) {
+		t.Fatalf("canvas objects = %+v, want %+v and the released audio's", objects, keptObjects)
+	}
+}
+
 // TestUploadsOverS3WithRealInspector runs the real ffprobe and ffmpeg inside
 // a delegated cgroup (TE-005), so rejected, expired, and interrupted
 // inspections are proven to leave no temporary file and no stored object.
@@ -576,6 +708,40 @@ func TestUploadsOverS3WithRealInspector(t *testing.T) {
 		p.wantObject(t, result, canvas.KindVideo, canvas.Transform{X: 928, Y: 516, Width: 64, Height: 48})
 		wantEmptyTempRoot(t)
 	})
+
+	// US-014 S6, S8: a real MP3 and WAV are inspected and create their audio
+	// control; a truncated MP3 leaves nothing.
+	for _, tc := range []struct {
+		name, format, codec string
+	}{{"MP3 creates its audio control", "mp3", "libmp3lame"}, {"WAV creates its audio control", "wav", "pcm_s16le"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			active = adapter(media.DefaultLimits())
+			path := filepath.Join(t.TempDir(), "valid."+tc.format)
+			if out, err := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+				"-c:a", tc.codec, "-f", tc.format, path).CombinedOutput(); err != nil {
+				t.Fatalf("generate %s fixture: %v: %s", tc.format, err, out)
+			}
+			audio, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := p.upload(t, audio)
+			if result.Kind != media.KindAudio {
+				t.Fatalf("Upload = %+v, want audio", result)
+			}
+			p.wantObject(t, result, canvas.KindAudio, canvas.Transform{Width: 1, Height: 1})
+			wantEmptyTempRoot(t)
+			if tc.format != "mp3" {
+				return
+			}
+			before := p.usage(t)
+			if _, err := p.uploads.Upload(context.Background(), p.request(audio[:len(audio)/2], nil)); err == nil {
+				t.Fatal("Upload of a truncated MP3 = nil, want a rejection")
+			}
+			p.wantNothingRecoverable(t, "", p.storage.last(t), before)
+			wantEmptyTempRoot(t)
+		})
+	}
 }
 
 type inspectorFunc func(context.Context, io.Reader) (media.Inspection, error)

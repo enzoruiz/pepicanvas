@@ -353,6 +353,11 @@ func gifOf(data []byte, width, height int) media.Inspection {
 }
 
 // videoOf is a one-second MP4 whose frames all measure width x height.
+// audioOf is a one-second audio file of mediaType.
+func audioOf(data []byte, mediaType string) media.Inspection {
+	return media.Inspection{Kind: media.KindAudio, MediaType: mediaType, InputBytes: int64(len(data)), StreamCount: 1, Duration: time.Second}
+}
+
 func videoOf(data []byte, width, height int) media.Inspection {
 	return media.Inspection{
 		Kind: media.KindVideo, MediaType: "video/mp4", InputBytes: int64(len(data)), StreamCount: 1,
@@ -1566,8 +1571,103 @@ func TestUploadCreatesItsVideoObject(t *testing.T) {
 	})
 }
 
-// US-011 S8: a replacement moves its reference and creates no object, and
-// audio creates none (US-014).
+// US-014 S8, S9, S14: a non-replacing MP3 or WAV upload creates one audio
+// control, an audio object at the 1x1 control transform at the origin, on
+// top, in the completion's transaction. A retry returns the same asset and
+// object without a second object, a different upload under the same
+// operation ID is rejected, a replacement moves its reference without an
+// object, and a failed completion creates none.
+func TestUploadCreatesItsAudioControl(t *testing.T) {
+	srv := startServer(t)
+	ctx := context.Background()
+	for _, declared := range []string{"", "audio/mpeg", "audio/wav"} {
+		t.Run("declared "+declared, func(t *testing.T) {
+			f := srv.fixture(t)
+			text, err := f.canvases.Apply(ctx, f.canvasKey(), canvas.Operation{ID: "text-1"},
+				canvas.CreateObject{Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}})
+			if err != nil {
+				t.Fatalf("create text object: %v", err)
+			}
+			textObject := canvas.Object{ID: text.ObjectID, Kind: canvas.KindText, Content: "hi", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1}
+			mediaType := declared
+			if mediaType == "" {
+				mediaType = "audio/mpeg"
+			}
+			f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return audioOf(data, mediaType), nil })
+			req := f.request("hello", "ref-1")
+			req.DeclaredType = declared
+			result := f.mustUpload(t, req)
+			reserved := f.reservation(t, req)
+			want := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: media.KindAudio, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
+			if result != want {
+				t.Fatalf("Upload = %+v, want %+v", result, want)
+			}
+			control := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindAudio, Content: "ref-1", Transform: canvas.Transform{Width: 1, Height: 1}, Z: 2}
+			f.wantCanvas(t, 2, textObject, control)
+			f.wantServed(t, result.AssetID, "hello")
+
+			for range 2 {
+				retry := req
+				retry.Body = strings.NewReader("hello")
+				if again := f.mustUpload(t, retry); again != result {
+					t.Fatalf("retry = %+v, want %+v", again, result)
+				}
+			}
+			conflicting := req
+			conflicting.ReferenceID = "ref-2"
+			conflicting.Body = strings.NewReader("hello")
+			if _, err := f.uploads.Upload(ctx, conflicting); !errors.Is(err, media.ErrOperationConflict) {
+				t.Fatalf("different upload under the same operation = %v, want ErrOperationConflict", err)
+			}
+			f.wantCanvas(t, 2, textObject, control)
+			f.wantUsage(t, 5, 0)
+			if keys := f.storage.putKeys(); len(keys) != 1 || f.storage.objectCount() != 1 {
+				t.Fatalf("storage puts = %v with %d objects, want one", keys, f.storage.objectCount())
+			}
+		})
+	}
+
+	t.Run("replacement creates none", func(t *testing.T) {
+		f := srv.fixture(t)
+		f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) { return audioOf(data, "audio/wav"), nil })
+		original := f.mustUpload(t, f.request("hello", "ref-1"))
+		control := canvas.Object{ID: original.AssetID, Kind: canvas.KindAudio, Content: "ref-1", Transform: canvas.Transform{Width: 1, Height: 1}, Z: 1}
+		req := f.request("goodbye", "ref-1")
+		req.Replace = true
+		replaced := f.mustUpload(t, req)
+		if replaced.ObjectID != "" || replaced.AssetID == original.AssetID || replaced.Kind != media.KindAudio {
+			t.Fatalf("replacement = %+v, want a new audio asset without an object", replaced)
+		}
+		retry := req
+		retry.Body = strings.NewReader("goodbye")
+		if again := f.mustUpload(t, retry); again != replaced {
+			t.Fatalf("retry of the replacement = %+v, want %+v", again, replaced)
+		}
+		f.wantCanvas(t, 1, control)
+		f.wantUsage(t, 7, 0)
+	})
+
+	// S7: a failed audio completion creates no object and keeps nothing.
+	t.Run("failed completion creates none", func(t *testing.T) {
+		f := srv.fixture(t)
+		first := f.mustUpload(t, f.request("first", "ref-1"))
+		f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) {
+			return audioOf(data, "audio/mpeg"), nil
+		})
+		req := f.request("second", "ref-1")
+		if _, err := f.uploads.Upload(ctx, req); !errors.Is(err, media.ErrReferenceExists) {
+			t.Fatalf("Upload = %v, want ErrReferenceExists", err)
+		}
+		f.wantUsage(t, 5, 0)
+		f.wantCanvas(t, 1, imageObject(first.AssetID, "ref-1", 1, smallImage))
+		f.wantGone(t, f.reservation(t, req))
+		if f.storage.objectCount() != 1 {
+			t.Fatalf("storage holds %d objects, want only the first", f.storage.objectCount())
+		}
+	})
+}
+
+// US-011 S8: a replacement moves its reference and creates no object.
 func TestUploadWithoutAnImageObject(t *testing.T) {
 	srv := startServer(t)
 
@@ -1588,28 +1688,6 @@ func TestUploadWithoutAnImageObject(t *testing.T) {
 		f.wantCanvas(t, 1, imageObject(original.AssetID, "ref-1", 1, smallImage))
 		f.wantUsage(t, 7, 0)
 	})
-
-	for _, kind := range []media.Kind{media.KindAudio} {
-		t.Run(string(kind), func(t *testing.T) {
-			f := srv.fixture(t)
-			f.inspector.set(func(_ context.Context, data []byte) (media.Inspection, error) {
-				return media.Inspection{Kind: kind, MediaType: "application/octet-stream", InputBytes: int64(len(data)), StreamCount: 1, Duration: time.Second}, nil
-			})
-			req := f.request("hello", "ref-1")
-			result := f.mustUpload(t, req)
-			if result.ObjectID != "" || result.Kind != kind {
-				t.Fatalf("Upload = %+v, want a %s asset without an object", result, kind)
-			}
-			retry := req
-			retry.Body = strings.NewReader("hello")
-			if again := f.mustUpload(t, retry); again != result {
-				t.Fatalf("retry = %+v, want %+v", again, result)
-			}
-			f.wantNoObject(t)
-			f.wantUsage(t, 5, 0)
-			f.wantServed(t, result.AssetID, "hello")
-		})
-	}
 }
 
 // US-011 S11: concurrent uploads to one canvas, some rejected, each create

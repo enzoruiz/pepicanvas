@@ -212,16 +212,76 @@ func TestMediaCompleteWithVideoObjectCreatesAVideoObjectAndRecord(t *testing.T) 
 	wantUsage(t, store, pool, mediaA, 200, 0)
 }
 
-// US-011 S14, US-012 S14: once the completion's operation is no longer
+// US-014 S8, S12, S14: the completion of an audio upload creates its audio
+// control, an audio object at the fixed 1x1 control transform at the origin
+// whatever the canvas size, with its create_object record in the same
+// transaction; retries replay it and a different command under the same
+// operation conflicts.
+func TestMediaCompleteWithAudioObjectCreatesAnAudioControlAndRecord(t *testing.T) {
+	commits := &commitCounter{}
+	store, pool := openMedia(t, pgtest.Start(t), []media.CanvasKey{mediaA}, postgres.WithMediaCommitted(commits.record))
+	canvases := postgres.NewCanvasStore(pool)
+	ctx := context.Background()
+	if _, err := canvases.Apply(ctx, mediaCanvas(mediaA), canvas.Operation{ID: "resize-1"}, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1280, Height: 720}}); err != nil {
+		t.Fatalf("resize canvas: %v", err)
+	}
+	control := canvas.Transform{Width: 1, Height: 1}
+	reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 100})
+	commitsBefore := commits.of(mediaA)
+	operation := media.Operation{ID: "upload-1/complete", CorrelationID: "corr-upload-1"}
+	command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindAudio, Object: true}
+	completed := mustApplyMedia(t, store, mediaA, operation, command)
+	want := media.Result{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 100}}
+	if completed != want {
+		t.Fatalf("Complete = %+v, want %+v", completed, want)
+	}
+	if got := commits.of(mediaA); got != commitsBefore+1 {
+		t.Fatalf("commit hook ran %d times for the completion, want once", got-commitsBefore)
+	}
+	wantMediaCanvas(t, pool, mediaA, 2, canvas.Object{ID: reserved.AssetID, Kind: canvas.KindAudio, Content: "ref-1", Transform: control, Z: 1})
+	records := []objectRecord{{
+		revision: 2, operationID: operation.ID, correlationID: operation.CorrelationID, objectID: reserved.AssetID, z: 1,
+		mutation: canvas.CreateObject{Kind: canvas.KindAudio, Content: "ref-1", Transform: control},
+	}}
+	if got := objectRecords(t, pool, mediaA); len(got) != 2 || !slices.Equal(got[1:], records) {
+		t.Fatalf("outbox mutation records = %+v, want the resize and %+v", got, records)
+	}
+	snapshot := mediaSnapshot(t, pool, mediaA)
+
+	if again := mustApplyMedia(t, store, mediaA, media.Operation{ID: operation.ID, CorrelationID: "corr-reconnected"}, command); again != completed {
+		t.Fatalf("retry = %+v, want the committed %+v", again, completed)
+	}
+	for _, conflicting := range []media.Command{
+		media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindAudio},
+		media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: media.KindVideo, Object: true, ObjectWidth: 16, ObjectHeight: 16},
+		media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-other", Kind: media.KindAudio, Object: true},
+	} {
+		if result, err := store.Apply(ctx, mediaA, operation, conflicting); !errors.Is(err, media.ErrOperationConflict) {
+			t.Fatalf("%+v under the used operation = %+v, %v; want ErrOperationConflict", conflicting, result, err)
+		}
+	}
+	if got := mediaSnapshot(t, pool, mediaA); got != snapshot {
+		t.Fatalf("retries changed the canvas:\n got %+v\nwant %+v", got, snapshot)
+	}
+	if got := commits.of(mediaA); got != commitsBefore+1 {
+		t.Fatalf("commit hook ran %d times, want once: replays and conflicts commit nothing", got-commitsBefore)
+	}
+	wantUsage(t, store, pool, mediaA, 100, 0)
+}
+
+// US-011 S14, US-012 S14, US-014 S14: once the completion's operation is no longer
 // retained, the same command is a new one, and as for any completion of an
 // asset that is already ready, it is rejected without a second object.
 func TestMediaCompleteWithObjectAfterRetentionCreatesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		kind   media.Kind
 		object canvas.Kind
+		size   int // the natural size of a visual object, or 0
+		placed canvas.Transform
 	}{
-		{media.KindImage, canvas.KindImage},
-		{media.KindVideo, canvas.KindVideo},
+		{media.KindImage, canvas.KindImage, 16, canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}},
+		{media.KindVideo, canvas.KindVideo, 16, canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}},
+		{media.KindAudio, canvas.KindAudio, 0, canvas.Transform{Width: 1, Height: 1}},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			const ttl = time.Minute
@@ -231,9 +291,9 @@ func TestMediaCompleteWithObjectAfterRetentionCreatesNothing(t *testing.T) {
 				postgres.WithMediaClock(clock.Now), postgres.WithMediaRetention(ttl), postgres.WithReservationTTL(time.Hour))
 			reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: 40})
 			operation := nextMediaOperation()
-			command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: tc.kind, Object: true, ObjectWidth: 16, ObjectHeight: 16}
+			command := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: tc.kind, Object: true, ObjectWidth: tc.size, ObjectHeight: tc.size}
 			completed := mustApplyMedia(t, store, mediaA, operation, command)
-			object := canvas.Object{ID: reserved.AssetID, Kind: tc.object, Content: "ref-1", Transform: canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}, Z: 1}
+			object := canvas.Object{ID: reserved.AssetID, Kind: tc.object, Content: "ref-1", Transform: tc.placed, Z: 1}
 
 			clock.Set(start.Add(ttl - time.Microsecond))
 			if replay := mustApplyMedia(t, store, mediaA, operation, command); replay != completed {

@@ -650,22 +650,33 @@ func validVideo(_ context.Context, n int64) (media.Inspection, error) {
 	}, nil
 }
 
-// wantVideoObjects checks US-012 S8: the canvas holds exactly one video
-// object per completed video upload, named after its asset, filling the
-// default canvas, in completion order.
-func (h *reconcileHarness) wantVideoObjects(t *testing.T, key media.CanvasKey, assets ...asset) {
+// objectUploadCase is a kind of upload that creates its canvas object: how
+// it is inspected, how it is rejected, and the object it creates on the
+// default canvas.
+type objectUploadCase struct {
+	name       string
+	valid      func(context.Context, int64) (media.Inspection, error)
+	reject     func(context.Context, int64) (media.Inspection, error)
+	objectKind canvas.Kind
+	transform  canvas.Transform
+}
+
+// wantObjects checks US-012 S8 and US-014 S8: the canvas holds exactly one
+// object of the case's kind per completed upload, named after its asset, at
+// the case's transform, in completion order.
+func (h *reconcileHarness) wantObjects(t *testing.T, c objectUploadCase, key media.CanvasKey, assets ...asset) {
 	t.Helper()
 	loaded, err := h.objects.Load(context.Background(), canvas.Key{TenantID: key.TenantID, CanvasID: key.CanvasID})
 	if err != nil {
 		t.Fatalf("Load canvas: %v", err)
 	}
 	if len(loaded.Objects) != len(assets) {
-		t.Fatalf("canvas objects = %+v, want one video object for each of %d assets", loaded.Objects, len(assets))
+		t.Fatalf("canvas objects = %+v, want one %s object for each of %d assets", loaded.Objects, c.objectKind, len(assets))
 	}
 	for i, a := range assets {
 		got := loaded.Objects[i]
-		if got.ID != a.id || got.Kind != canvas.KindVideo || got.Transform != (canvas.Transform{Width: 1920, Height: 1080}) {
-			t.Fatalf("canvas object %d = %+v, want the video object of %s filling the canvas", i, got, a.id)
+		if got.ID != a.id || got.Kind != c.objectKind || got.Transform != c.transform {
+			t.Fatalf("canvas object %d = %+v, want the %s object of %s at %+v", i, got, c.objectKind, a.id, c.transform)
 		}
 	}
 }
@@ -676,85 +687,110 @@ func (h *reconcileHarness) wantVideoObjects(t *testing.T, key media.CanvasKey, a
 // deleted, quota is released, and every confirmed video keeps its bytes and
 // its one video object, even after a release or replacement.
 func TestReconcileConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
+	reconcileObjectUploadInterruptions(t, objectUploadCase{
+		name: "video", valid: validVideo,
+		// Without a decoded size the video cannot be placed.
+		reject: func(ctx context.Context, n int64) (media.Inspection, error) {
+			inspection, err := validVideo(ctx, n)
+			inspection.Dimensions = media.Dimensions{}
+			return inspection, err
+		},
+		objectKind: canvas.KindVideo, transform: canvas.Transform{Width: 1920, Height: 1080},
+	})
+}
+
+// US-014 S7, S9, S13 (CTRL-S3-01): audio uploads interrupted at every
+// transition converge the same way, around their one audio control.
+func TestReconcileConvergesAfterEveryAudioUploadInterruption(t *testing.T) {
+	reconcileObjectUploadInterruptions(t, objectUploadCase{
+		name: "audio", valid: validAudio,
+		reject: func(context.Context, int64) (media.Inspection, error) {
+			return media.Inspection{}, media.Reject(media.RejectionDecodeFailed)
+		},
+		objectKind: canvas.KindAudio, transform: canvas.Transform{Width: 1, Height: 1},
+	})
+}
+
+// validAudio is an MP3 of one second.
+func validAudio(_ context.Context, n int64) (media.Inspection, error) {
+	return media.Inspection{Kind: media.KindAudio, MediaType: "audio/mpeg", InputBytes: n, StreamCount: 1, Duration: time.Second}, nil
+}
+
+func reconcileObjectUploadInterruptions(t *testing.T, c objectUploadCase) {
 	h := newReconcileHarness(t, canvasA)
-	h.inspect, h.valid = validVideo, validVideo
+	h.inspect, h.valid = c.valid, c.valid
 	r := h.reconciler(t, late, h.storage, 0)
 	ctx := context.Background()
-	kept := h.upload(t, canvasA, h.next(), "kept-video", false)
+	kept := h.upload(t, canvasA, h.next(), "kept-"+c.name, false)
 	objects := []asset{kept}
-	h.wantVideoObjects(t, canvasA, objects...)
+	h.wantObjects(t, c, canvasA, objects...)
 
 	t.Run("reserve committed, crash before Put (before S3)", func(t *testing.T) {
 		h.writes.beforePut = true
-		a := h.crash(t, ctx, canvasA, h.next(), "video-1")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-1")
 		if h.server.Exists(t, a.storageKey) {
 			t.Fatal("an object was stored before Put")
 		}
 		pass(t, r, counts{})
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StatePending: 1})
 		h.wantNotServed(t, a)
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 		h.expireReservations()
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
 	t.Run("Put done, crash before inspection (after S3)", func(t *testing.T) {
 		h.writes.afterPut = true
-		a := h.crash(t, ctx, canvasA, h.next(), "video-2")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-2")
 		pass(t, r, counts{})
 		if !h.server.Exists(t, a.storageKey) {
-			t.Fatal("the held object of a pending video was deleted")
+			t.Fatal("the held object of a pending upload was deleted")
 		}
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StatePending: 1})
 		h.wantNotServed(t, a)
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 		h.expireReservations()
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
 	t.Run("crash during inspection (after S3)", func(t *testing.T) {
 		h.inspect = func(context.Context, int64) (media.Inspection, error) { panic(crashed("during inspection")) }
-		a := h.crash(t, ctx, canvasA, h.next(), "video-3")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-3")
 		pass(t, r, counts{})
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StatePending: 1})
 		h.wantNotServed(t, a)
 		h.expireReservations()
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
-	t.Run("Complete with its video object committed, response lost (after S3)", func(t *testing.T) {
+	t.Run("Complete with its object committed, response lost (after S3)", func(t *testing.T) {
 		h.crashes.crashAfter = func(command media.Command) bool { _, ok := command.(media.Complete); return ok }
-		a := h.crash(t, ctx, canvasA, h.next(), "video-4")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-4")
 		h.gone = h.gone[:len(h.gone)-1]
 		h.ready[a.storageKey] = a
 		objects = append(objects, a)
 		h.wantServed(t, a)
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 		pass(t, r, counts{})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
-	t.Run("video rejected, Abandon committed, crash before Delete (after S3)", func(t *testing.T) {
-		// Without a decoded size the video cannot be placed.
-		h.inspect = func(ctx context.Context, n int64) (media.Inspection, error) {
-			inspection, err := validVideo(ctx, n)
-			inspection.Dimensions = media.Dimensions{}
-			return inspection, err
-		}
+	t.Run("rejected, Abandon committed, crash before Delete (after S3)", func(t *testing.T) {
+		h.inspect = c.reject
 		h.crashes.crashAfter = abandonCommitted
-		a := h.crash(t, ctx, canvasA, h.next(), "video-5")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-5")
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StateQuarantined: 1})
 		h.wantNotServed(t, a)
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
 	t.Run("Delete done, crash before Purge (after S3)", func(t *testing.T) {
@@ -762,29 +798,29 @@ func TestReconcileConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			return media.Inspection{}, errors.New("decoder failed")
 		}
 		h.writes.afterDelete = true
-		a := h.crash(t, ctx, canvasA, h.next(), "video-6")
+		a := h.crash(t, ctx, canvasA, h.next(), c.name+"-6")
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StateDeleting: 1})
 		if h.server.Exists(t, a.storageKey) {
 			t.Fatal("the deleted object still exists")
 		}
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 
-	t.Run("replacement of a video, before Delete of the old bytes (before S3)", func(t *testing.T) {
-		old := h.upload(t, canvasA, h.next(), "video-7", false)
+	t.Run("replacement, before Delete of the old bytes (before S3)", func(t *testing.T) {
+		old := h.upload(t, canvasA, h.next(), c.name+"-7", false)
 		objects = append(objects, old)
-		replacement := h.upload(t, canvasA, h.next(), "video-7", true)
+		replacement := h.upload(t, canvasA, h.next(), c.name+"-7", true)
 		h.forget(old)
 		h.wantInventory(t, canvasA.TenantID, map[media.State]int64{media.StateDeleting: 1})
 		h.wantNotServed(t, old)
 		h.wantServed(t, replacement)
 		// The replacement moves the reference; the object stays.
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 		pass(t, r, counts{Purged: 1})
 		h.converged(t, r, counts{})
-		h.wantVideoObjects(t, canvasA, objects...)
+		h.wantObjects(t, c, canvasA, objects...)
 	})
 }
 
