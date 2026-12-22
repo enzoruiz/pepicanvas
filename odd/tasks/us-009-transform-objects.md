@@ -138,6 +138,8 @@ Stage 8 of docs/roadmap.md. Branch `feat/us-009-transform-objects` from origin/m
 - [x] T6 S4-S9,S11 — editor: `setTransform` client, `aspect` in `CanvasObject`, transform panel that selects without a lock, transforms under the lock, keeps image/video aspect, retries with the same operation ID and reloads the confirmed state; Vitest. Route: worker. Commit: bd032ba (client, rules), 42fadda (panel)
 - [x] T7 all — `docs/stack.md` US-009 bullet, per-S verdicts. Route: worker. Commit: this docs commit (L9)
 
+- [ ] T8 S8, S10, S14, L10 — regression tests from the independent verify (403 before 400 for missing/foreign objects with a stretched size; refused-then-valid same op; Fit vs Aspect property; shared Go/TS rounding table; old create_object record without aspect decodes and folds). Route: worker. Commit:
+
 ## Log
 
 - L1 (user, verbatim): "empieza con la etapa 8, ya sabes, tu eres el orquestador y encargate de delegar subagentes y luego te informen su avance, te autorizo a que puedas mergear, dale con todo"
@@ -150,3 +152,4 @@ Stage 8 of docs/roadmap.md. Branch `feat/us-009-transform-objects` from origin/m
 - L8 (final focused checks): `gofmt -l .` empty, `go vet ./...` 0. `PEPICANVAS_REQUIRE_POSTGRES=1 go test -race -count=1 -timeout 20m` canvas, outbox, media, resync, s3, cmd/backup ok; postgres ok (676 s); cmd/server: TE-016 `TestShutdownUnderLoadCancelsPastTheBudgetAndRecoversOnRestart` failed once in the combined run under parallel load ("inspection cancelled = true, closed = false", shutdown 4.01 s) and passed alone twice (22 s, 37 s); the rest of cmd/server ok. Not caused by US-009 code paths (upload inspection), reported as a load-sensitive timing flake.
 - L9 (T7, per-S verdicts): `docs/stack.md` US-009 bullet. S4 PASS for persistence and editors (reload after each confirmation); the OBS rendering waits for US-021 and live push to other editors for US-017 (D3). S5, S6, S7, S8, S10, S12 PASS (T2, T3, T6 tests). S9, S11 PASS: lost answer replayed, crash before publish delivered and folded equal to the store, three objects with two participants. S13-S19 PASS as listed in the stack bullet; none deferred.
 
+- L10 (independent verify at a17a171, 2026-12-22): no blockers; S1-S19 met (OBS part of S4 deferred to US-021, live push to US-017). Go suite canvas/postgres/httpapi/outbox/resync ok (754 s); vitest editor/auth/canvas 557 passed; 56 561 Go/TS rounding cases agree. Advisories: Down then re-Up re-backfills from the current size (doc sentence corrected in stack.md); a pre-US-009 binary rejects `create_object` with `aspect` (documented: no version rollback with undelivered records); rotation field accepts `0x10`/`1e2` via Number(). Opened T8 for its suggested regression tests.
