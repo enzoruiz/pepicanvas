@@ -447,6 +447,94 @@ func TestLinuxRunKillWriteFailuresRemainInternal(t *testing.T) {
 	})
 }
 
+// TestLinuxExtendRaisesTheBudgetOfTheRemainingCommands pins the video
+// budget of US-012: Extend moves the next commands under a new context and a
+// larger CPU time counted from Begin, never lower than the Begin one nor above
+// the video one; cpu.max stays one CPU.
+func TestLinuxExtendRaisesTheBudgetOfTheRemainingCommands(t *testing.T) {
+	t.Parallel()
+
+	limits := media.DefaultLimits()
+	limits.MaxCPUTime = 10 * time.Microsecond
+	limits.MaxVideoCPUTime = 100 * time.Microsecond
+	begin := func(t *testing.T, ctx context.Context, usage string) (*fakeCgroupFS, Extender, Execution) {
+		t.Helper()
+		fs := newFakeCgroupFS("/delegated")
+		launcher := &fakeLauncher{processes: []*fakeProcess{{}}, afterStart: func(parent string) {
+			fs.set(filepath.Join(parent, "cpu.stat"), usage)
+		}}
+		execution := beginFakeExecutionContext(t, ctx, fs, launcher, limits)
+		extender, ok := execution.(Extender)
+		if !ok {
+			t.Fatalf("%T does not implement Extender", execution)
+		}
+		return fs, extender, execution
+	}
+	for _, tt := range []struct {
+		name   string
+		usage  string
+		extend time.Duration
+		reject bool
+		want   FailureKind
+	}{
+		{name: "within the video budget", usage: "usage_usec 99\n", extend: 100 * time.Microsecond},
+		{name: "at the video budget", usage: "usage_usec 100\n", extend: 100 * time.Microsecond, want: FailureCPULimit},
+		{name: "without Extend the Begin budget holds", usage: "usage_usec 11\n", want: FailureCPULimit},
+		{name: "lowering is rejected and the Begin budget holds", usage: "usage_usec 11\n", extend: 5 * time.Microsecond, reject: true, want: FailureCPULimit},
+		{name: "above the video budget is rejected", usage: "usage_usec 11\n", extend: 101 * time.Microsecond, reject: true, want: FailureCPULimit},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs, extender, execution := begin(t, context.Background(), tt.usage)
+			if tt.extend != 0 {
+				result := extender.Extend(context.Background(), tt.extend)
+				if tt.reject != (result.failureKind() == FailureInternal) || (!tt.reject && !result.succeeded()) {
+					t.Fatalf("Extend(%s) = %#v, want rejected %t", tt.extend, result, tt.reject)
+				}
+			}
+			result := execution.Run(testCommand(), io.Discard, io.Discard)
+			if result.failureKind() != tt.want || (tt.want == 0 && !result.succeeded()) {
+				t.Fatalf("Run() = %#v, want %v", result, tt.want)
+			}
+			if cpuMax, err := fs.ReadFile(filepath.Join(fs.ownedParent(), "cpu.max")); err != nil || strings.TrimSpace(string(cpuMax)) != "100000 100000" {
+				t.Fatalf("cpu.max = %q, %v, want one CPU", cpuMax, err)
+			}
+		})
+	}
+
+	t.Run("the new context bounds the next commands", func(t *testing.T) {
+		short, cancelShort := context.WithTimeout(context.Background(), time.Millisecond)
+		defer cancelShort()
+		_, extender, execution := begin(t, short, "usage_usec 0\n")
+		long, cancelLong := context.WithCancel(context.Background())
+		defer cancelLong()
+		if result := extender.Extend(long, limits.MaxVideoCPUTime); !result.succeeded() {
+			t.Fatalf("Extend() = %#v", result)
+		}
+		<-short.Done()
+		if result := execution.Run(testCommand(), io.Discard, io.Discard); !result.succeeded() {
+			t.Fatalf("Run() after the Begin deadline = %#v, want success under the new context", result)
+		}
+		cancelLong()
+		if result := execution.Run(testCommand(), io.Discard, io.Discard); result.failureKind() != FailureCancelled {
+			t.Fatalf("Run() after cancelling the new context = %#v, want cancellation", result)
+		}
+	})
+
+	t.Run("nil context and a closed execution are rejected", func(t *testing.T) {
+		_, extender, execution := begin(t, context.Background(), "usage_usec 0\n")
+		var missing context.Context // A nil context must fail closed.
+		if result := extender.Extend(missing, limits.MaxVideoCPUTime); result.failureKind() != FailureInternal {
+			t.Fatalf("Extend(nil) = %#v, want internal failure", result)
+		}
+		if result := execution.Close(); !result.succeeded() {
+			t.Fatalf("Close() = %#v", result)
+		}
+		if result := extender.Extend(context.Background(), limits.MaxVideoCPUTime); result.failureKind() != FailureInternal {
+			t.Fatalf("Extend() after Close = %#v, want internal failure", result)
+		}
+	})
+}
+
 func TestLinuxRunFailsClosedForDeadlineMalformedCountersAndAtomicLaunchFailure(t *testing.T) {
 	t.Parallel()
 

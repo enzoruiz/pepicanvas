@@ -68,6 +68,8 @@ type fixtureManifestEntry struct {
 	DurationNS     int64      `json:"duration_ns,omitempty"`
 	FrameCount     int        `json:"frame_count,omitempty"`
 	StreamCount    int        `json:"stream_count"`
+	// Rejection names the rule a fixture outside the accepted matrix breaks.
+	Rejection media.RejectionCode `json:"rejection,omitempty"`
 }
 
 func TestPinnedRealMediaFixtures(t *testing.T) {
@@ -123,6 +125,12 @@ func TestPinnedRealMediaFixtures(t *testing.T) {
 			execution := &directProcessExecution{}
 			adapter := newRealToolAdapter(t, stagingRoot, directProcessRunner{execution: execution})
 			inspection, err := adapter.Inspect(context.Background(), bytes.NewReader(contents))
+			if fixture.Rejection != "" {
+				assertRejectionCode(t, err, fixture.Rejection)
+				assertSafeRealToolError(t, err, execution, root, contents)
+				assertStagingRemoved(t, stagingRoot, execution.commandDirs)
+				return
+			}
 			if err != nil {
 				t.Fatalf("%s while inspecting %s: code=%s public=%q private=%s", execution.failureStage(), fixture.ID, adapterErrorCode(err), err.Error(), execution.privateDiagnostic())
 			}
@@ -398,7 +406,7 @@ func commandStage(command Command) string {
 		return "complete-decode"
 	}
 	if contains(command.Args, "-show_frames") {
-		return "GIF all-frame probe/normalization/validation"
+		return "all-frame probe/normalization/validation"
 	}
 	return "probe/normalization/validation"
 }
@@ -512,8 +520,6 @@ func expectedMediaType(fixture fixtureManifestEntry) string {
 			return "audio/mp4"
 		}
 		return "video/mp4"
-	case containerWebM:
-		return "video/webm"
 	}
 	return ""
 }

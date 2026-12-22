@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"sync"
+	"time"
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/media"
 )
@@ -85,6 +86,16 @@ type Execution interface {
 	Close() Result
 }
 
+// Extender is an Execution whose remaining commands can move to a larger
+// budget once the content is known to need it. Extend replaces the context
+// that bounds the next commands and raises the CPU time they may use, counted
+// from Begin, to at most the MaxVideoCPUTime given to Begin; it never lowers
+// it. An Execution that does not implement Extender keeps every command under
+// its Begin budget.
+type Extender interface {
+	Extend(context.Context, time.Duration) Result
+}
+
 type guardedExecution struct {
 	mu     sync.Mutex
 	raw    Execution
@@ -109,6 +120,25 @@ func (execution *guardedExecution) Run(command Command, stdout, stderr io.Writer
 		return FailedResult(FailureInternal)
 	}
 	return result
+}
+
+// extend forwards to the raw Execution when it is an Extender, and reports
+// whether it is.
+func (execution *guardedExecution) extend(ctx context.Context, maxCPUTime time.Duration) (Result, bool) {
+	execution.mu.Lock()
+	defer execution.mu.Unlock()
+	if execution.closed {
+		return FailedResult(FailureInternal), true
+	}
+	extender, ok := execution.raw.(Extender)
+	if !ok {
+		return Result{}, false
+	}
+	result := extender.Extend(ctx, maxCPUTime)
+	if !result.valid() {
+		return FailedResult(FailureInternal), true
+	}
+	return result, true
 }
 
 func (execution *guardedExecution) Close() Result {

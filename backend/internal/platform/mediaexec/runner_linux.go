@@ -601,6 +601,23 @@ classified:
 	return SuccessfulResult()
 }
 
+// Extend moves the next commands under ctx and raises the CPU time they may
+// use since Begin; cpu.max keeps them on one CPU.
+func (execution *linuxExecution) Extend(ctx context.Context, maxCPUTime time.Duration) Result {
+	execution.mu.Lock()
+	defer execution.mu.Unlock()
+	if execution.closed || execution.running || ctx == nil ||
+		maxCPUTime < execution.limits.MaxCPUTime || maxCPUTime > execution.limits.MaxVideoCPUTime {
+		return FailedResult(FailureInternal)
+	}
+	if result := contextFailure(ctx); result.valid() {
+		return result
+	}
+	execution.ctx = ctx
+	execution.limits.MaxCPUTime = maxCPUTime
+	return SuccessfulResult()
+}
+
 func cloneCommand(command Command) Command {
 	command.Args = append([]string(nil), command.Args...)
 	command.Env = append([]string(nil), command.Env...)

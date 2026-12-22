@@ -3,6 +3,7 @@ package mediaexec
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -39,10 +40,8 @@ func TestNormalizeProbeAcceptsApprovedMatrix(t *testing.T) {
 		{name: "Ogg Vorbis", format: "ogg", streams: audio("vorbis", "2.5"), kind: media.KindAudio, container: containerOgg, audioCodec: "vorbis", duration: 2500 * time.Millisecond},
 		{name: "Ogg Opus", format: "ogg", streams: audio("opus", "2.5"), kind: media.KindAudio, container: containerOgg, audioCodec: "opus", duration: 2500 * time.Millisecond},
 		{name: "M4A AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: audio("aac", "2.5"), kind: media.KindAudio, container: containerISOBaseMedia, audioCodec: "aac", duration: 2500 * time.Millisecond},
-		{name: "MP4 H.264", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("h264", 1920, 1080, "2.5"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", duration: 2500 * time.Millisecond},
-		{name: "MP4 H.264 AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("h264", 1920, 1080, "2.5") + "," + audio("aac", "2.5"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", audioCodec: "aac", duration: 2500 * time.Millisecond},
-		{name: "WebM VP9", format: "matroska,webm", streams: video("vp9", 1920, 1080, "2.5"), kind: media.KindVideo, container: containerWebM, videoCodec: "vp9", duration: 2500 * time.Millisecond},
-		{name: "WebM VP9 Opus", format: "matroska,webm", streams: video("vp9", 1920, 1080, "2.5") + "," + audio("opus", "2.5"), kind: media.KindVideo, container: containerWebM, videoCodec: "vp9", audioCodec: "opus", duration: 2500 * time.Millisecond},
+		{name: "MP4 H.264", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4Video(1920, 1080, "2.5", "75"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", duration: 2500 * time.Millisecond},
+		{name: "MP4 H.264 AAC", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4Video(1920, 1080, "2.5", "75") + "," + audio("aac", "2.5"), kind: media.KindVideo, container: containerISOBaseMedia, videoCodec: "h264", audioCodec: "aac", duration: 2500 * time.Millisecond},
 	}
 
 	for _, tt := range tests {
@@ -107,10 +106,22 @@ func TestNormalizeProbeDefersConfiguredLimitAcceptanceToDomainValidation(t *test
 			code:       media.RejectionDurationExceeded,
 		},
 		{
-			name:       "video duration exceeds default limit",
-			input:      probe("matroska,webm", video("vp9", 1920, 1080, "601"), "601"),
+			name:       "video duration exceeds default limit by one millisecond",
+			input:      probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1920, 1080, "60.001000", "60"), "60.001000"),
 			inputBytes: 1,
 			code:       media.RejectionDurationExceeded,
+		},
+		{
+			name:       "video bytes exceed default limit by one byte",
+			input:      probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1920, 1080, "60.000000", "60"), "60.000000"),
+			inputBytes: 100_000_001,
+			code:       media.RejectionInputTooLarge,
+		},
+		{
+			name:       "portrait video short side exceeds default limit",
+			input:      probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1082, 1920, "1", "1"), "1"),
+			inputBytes: 1,
+			code:       media.RejectionDimensionsExceeded,
 		},
 	}
 
@@ -169,6 +180,10 @@ func TestNormalizeProbeRejectsDisallowedAndContradictoryStreams(t *testing.T) {
 		{name: "M4A wrong codec", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: audio("opus", "1")},
 		{name: "MP4 wrong video codec", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("vp9", 1, 1, "1")},
 		{name: "MP4 wrong audio codec", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("h264", 1, 1, "1") + "," + audio("opus", "")},
+		{name: "WebM VP9", format: "matroska,webm", streams: mp4VideoCodec("vp9", 1920, 1080, "1", "25")},
+		{name: "WebM VP9 Opus", format: "matroska,webm", streams: mp4VideoCodec("vp9", 1920, 1080, "1", "25") + "," + audio("opus", "1")},
+		{name: "MP4 MPEG-4 Part 2 video", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4VideoCodec("mpeg4", 1920, 1080, "1", "25")},
+		{name: "MP4 MP3 audio", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: mp4Video(1920, 1080, "1", "25") + "," + audio("mp3", "1")},
 		{name: "WebM wrong video codec", format: "matroska,webm", streams: video("h264", 1, 1, "1")},
 		{name: "WebM wrong audio codec", format: "matroska,webm", streams: video("vp9", 1, 1, "1") + "," + audio("aac", "")},
 		{name: "extra subtitle stream", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("h264", 1, 1, "1") + `,{"codec_type":"subtitle","codec_name":"mov_text"}`},
@@ -220,6 +235,10 @@ func TestNormalizeProbeRejectsMalformedOrMissingMetadata(t *testing.T) {
 		{name: "missing GIF frame count", input: probe("gif", video("gif", 1, 1, "1"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "zero GIF frame count", input: probe("gif", `{"codec_type":"video","codec_name":"gif","width":1,"height":1,"duration":"1","nb_frames":"0"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 		{name: "malformed GIF frame count", input: probe("gif", `{"codec_type":"video","codec_name":"gif","width":1,"height":1,"duration":"1","nb_frames":"many"}`, "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "missing video frame count", input: probe("mov,mp4,m4a,3gp,3g2,mj2", video("h264", 1, 1, "1"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "unavailable video frame count", input: probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1, 1, "1", "N/A"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "zero video frame count", input: probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1, 1, "1", "0"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
+		{name: "negative video frame count", input: probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1, 1, "1", "-2"), "1"), size: 1, max: maxProbeBytes, code: ErrorInvalidProbe},
 	}
 
 	for _, tt := range tests {
@@ -286,12 +305,12 @@ func TestNormalizeProbeRejectsContradictoryOptionalAudioDuration(t *testing.T) {
 		{
 			name:    "MP4 AAC duration contradicts format and video",
 			format:  "mov,mp4,m4a,3gp,3g2,mj2",
-			streams: video("h264", 1920, 1080, "2.5") + "," + audio("aac", "3"),
+			streams: mp4Video(1920, 1080, "2.5", "75") + "," + audio("aac", "3"),
 		},
 		{
-			name:    "WebM Opus duration contradicts format and video",
-			format:  "matroska,webm",
-			streams: video("vp9", 1920, 1080, "2.5") + "," + audio("opus", "3"),
+			name:    "MP4 video duration contradicts format",
+			format:  "mov,mp4,m4a,3gp,3g2,mj2",
+			streams: mp4Video(1920, 1080, "2.4", "75"),
 		},
 	}
 
@@ -320,7 +339,7 @@ func TestAdapterErrorsAreTypedBoundedAndSafe(t *testing.T) {
 		{code: ErrorCommandFailed, message: "media inspection command failed"},
 		{code: ErrorTimeout, message: "media inspection timed out"},
 		{code: ErrorOutputOverflow, message: "media tool output exceeds the allowed size"},
-		{code: ErrorInvalidFrames, message: "GIF frame metadata is invalid"},
+		{code: ErrorInvalidFrames, message: "media frame metadata is invalid"},
 		{code: ErrorCleanupFailed, message: "media inspection cleanup failed"},
 		{code: ErrorContainmentUnavailable, message: "media containment is unavailable"},
 		{code: ErrorContainmentSetup, message: "media containment setup failed"},
@@ -370,6 +389,15 @@ func video(codec string, width, height int, duration string) string {
 	return fmt.Sprintf(`{"codec_type":"video","codec_name":%q,"width":%d,"height":%d%s}`, codec, width, height, field)
 }
 
+// mp4Video is an H.264 stream that declares its frame count.
+func mp4Video(width, height int, duration, frames string) string {
+	return mp4VideoCodec("h264", width, height, duration, frames)
+}
+
+func mp4VideoCodec(codec string, width, height int, duration, frames string) string {
+	return fmt.Sprintf(`{"codec_type":"video","codec_name":%q,"width":%d,"height":%d,"duration":%q,"nb_frames":%q}`, codec, width, height, duration, frames)
+}
+
 func audio(codec, duration string) string {
 	field := ""
 	if duration != "" {
@@ -397,5 +425,84 @@ func assertAdapterError(t *testing.T, err error, code ErrorCode) {
 	}
 	if adapterError.Code() != code {
 		t.Fatalf("error code = %q, want %q", adapterError.Code(), code)
+	}
+}
+
+func TestNormalizeProbeDeclaresTheVideoStreamSizeAndFrameCount(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name  string
+		input []byte
+		want  media.Inspection
+	}{
+		{name: "landscape at every limit", input: probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1920, 1080, "60.000000", "60"), "60.000000"), want: media.Inspection{Kind: media.KindVideo, InputBytes: 100_000_000, StreamCount: 1, Dimensions: media.Dimensions{Width: 1920, Height: 1080}, Duration: 60 * time.Second}},
+		{name: "portrait at every limit", input: probe("mov,mp4,m4a,3gp,3g2,mj2", mp4Video(1080, 1920, "60.000000", "60"), "60.000000"), want: media.Inspection{Kind: media.KindVideo, InputBytes: 100_000_000, StreamCount: 1, Dimensions: media.Dimensions{Width: 1080, Height: 1920}, Duration: 60 * time.Second}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			inspection, normalized, err := NormalizeProbe(tt.input, 100_000_000, maxProbeBytes)
+			if err != nil {
+				t.Fatalf("NormalizeProbe() error = %v, want nil", err)
+			}
+			if !reflect.DeepEqual(inspection, tt.want) {
+				t.Fatalf("inspection = %#v, want %#v", inspection, tt.want)
+			}
+			if normalized.declared != tt.want.Dimensions || normalized.declaredFrames != 60 {
+				t.Fatalf("declared stream = %+v with %d frames, want %+v with 60", normalized.declared, normalized.declaredFrames, tt.want.Dimensions)
+			}
+			if err := media.Validate(inspection, media.DefaultLimits()); err != nil {
+				t.Fatalf("media.Validate() error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// TestNormalizeProbeRejectsRotatedOrAnamorphicVideo pins L9: a video whose
+// display differs from its decoded frames, by a display matrix, a rotate tag
+// or a non-square sample aspect ratio, has no compatible established size.
+// The side data and SAR are the ffprobe 6.1.1 output for such MP4 samples.
+func TestNormalizeProbeRejectsRotatedOrAnamorphicVideo(t *testing.T) {
+	t.Parallel()
+
+	displayMatrix := func(rotation string) string {
+		return `,"side_data_list":[{"side_data_type":"Display Matrix","rotation":` + rotation + `}]`
+	}
+	for _, tt := range []struct {
+		name   string
+		extra  string
+		reject bool
+	}{
+		{name: "rotated 90", extra: displayMatrix("90"), reject: true},
+		{name: "rotated 180", extra: displayMatrix("-180"), reject: true},
+		{name: "rotated 270", extra: displayMatrix("-90"), reject: true},
+		{name: "flipped without rotation", extra: displayMatrix("0"), reject: true},
+		{name: "horizontal flip (real ffprobe)", extra: `,"tags":{},"side_data_list":[{"side_data_type":"Display Matrix","rotation":-180}]`, reject: true},
+		{name: "SAR 1:1 with empty tags (real ffprobe)", extra: `,"sample_aspect_ratio":"1:1","tags":{}`},
+		{name: "rotate tag 90", extra: `,"tags":{"rotate":"90"}`, reject: true},
+		{name: "SAR 4:3", extra: `,"sample_aspect_ratio":"4:3"`, reject: true},
+		{name: "SAR 1:2", extra: `,"sample_aspect_ratio":"1:2"`, reject: true},
+		{name: "malformed SAR", extra: `,"sample_aspect_ratio":"square"`, reject: true},
+		{name: "SAR 1:1", extra: `,"sample_aspect_ratio":"1:1","tags":{}`},
+		{name: "unknown SAR 0:1", extra: `,"sample_aspect_ratio":"0:1"`},
+		{name: "rotate tag 0", extra: `,"tags":{"rotate":"0"}`},
+		{name: "no side data", extra: ``},
+		{name: "empty side data", extra: `,"side_data_list":[]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.TrimSuffix(mp4Video(1920, 1080, "2.5", "75"), "}") + tt.extra + "}"
+			inspection, _, err := NormalizeProbe(probe("mov,mp4,m4a,3gp,3g2,mj2", stream+","+audio("aac", "2.5"), "2.5"), 1234, maxProbeBytes)
+			if tt.reject {
+				assertAdapterError(t, err, ErrorInvalidProbe)
+				return
+			}
+			if err != nil {
+				t.Fatalf("NormalizeProbe() error = %v, want nil", err)
+			}
+			if inspection.Kind != media.KindVideo || inspection.Dimensions != (media.Dimensions{Width: 1920, Height: 1080}) {
+				t.Fatalf("inspection = %#v, want a 1920x1080 video", inspection)
+			}
+		})
 	}
 }

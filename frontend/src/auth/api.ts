@@ -223,13 +223,14 @@ const knownRejections = new Set<MediaRejection>([
   "resources_exceeded",
 ]);
 
-// The image types an upload may declare (US-011); any other file is sent
-// undeclared and the server inspects its content alone.
-const declaredImageTypes = new Set([
+// The image (US-011) and video (US-012) types an upload may declare; any
+// other file is sent undeclared and the server inspects its content alone.
+const declaredMediaTypes = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
   "image/gif",
+  "video/mp4",
 ]);
 
 // A raw answer: the body of a success, or the untrusted error code and
@@ -956,9 +957,10 @@ export function mediaContentUrl(
 
 // The file travels as the raw request body; the browser sets its exact
 // Content-Length, which the server reserves as the declared size. A
-// supported image declares its type, which the server checks against the
-// inspected content; another image type (SVG) is refused here with the
-// reason the server would give, and the server stays the authority.
+// supported image or MP4 video declares its type, which the server checks
+// against the inspected content; another image (SVG) or video (WebM) type
+// is refused here with the reason the server would give, and the server
+// stays the authority.
 export async function uploadMedia(
   csrfToken: string,
   tenantId: string,
@@ -966,8 +968,8 @@ export async function uploadMedia(
   upload: MediaUpload,
 ): Promise<MediaResult<UploadedMedia>> {
   const type = upload.file.type.toLowerCase();
-  const declared = declaredImageTypes.has(type);
-  if (!declared && type.startsWith("image/")) {
+  const declared = declaredMediaTypes.has(type);
+  if (!declared && (type.startsWith("image/") || type.startsWith("video/"))) {
     return { ok: false, error: "media_rejected", reason: "unsupported_kind" };
   }
   const query = new URLSearchParams({

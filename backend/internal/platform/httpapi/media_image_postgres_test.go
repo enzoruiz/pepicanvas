@@ -207,7 +207,7 @@ func TestMediaUploadDeclaredImageTypes(t *testing.T) {
 		{"image/bmp", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"image/jpg", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"text/plain", http.StatusBadRequest, "bad_request", ""},
-		{"video/mp4", http.StatusBadRequest, "bad_request", ""},
+		{"video/webm", http.StatusUnprocessableEntity, "media_rejected", "unsupported_kind"},
 		{"image", http.StatusBadRequest, "bad_request", ""},
 	}
 	for _, tc := range refused {
@@ -292,7 +292,8 @@ func TestMediaDeclaredImageByteLimit(t *testing.T) {
 	m.faults.set(inspectAs(media.KindVideo, "video/mp4"))
 	defer m.faults.reset()
 	got := strictBody[uploadJSON](t, m.uploadAs(alice.signedIn, alice.path, "op-limit-03", "ref-03", "application/octet-stream", randomBytes(t, int(limit)+1)), http.StatusCreated)
-	if got.Kind != "video" || got.ObjectID != "" || got.Usage != usageFor(2*limit+1, 0) {
+	// US-012 S8: a non-replacing video upload creates its video object (ID = asset ID).
+	if got.Kind != "video" || got.ObjectID != got.AssetID || got.Usage != usageFor(2*limit+1, 0) {
 		t.Fatalf("undeclared upload over the image limit = %+v", got)
 	}
 	m.wantBucket()
