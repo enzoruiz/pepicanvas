@@ -54,6 +54,10 @@ func TestWAVChunksAreWellFormed(t *testing.T) {
 		{name: "trailing LIST after data", wav: wavOf(fmtChunk, dataChunk, listChunk), ok: true},
 		{name: "LIST before fmt", wav: wavOf(listChunk, fmtChunk, dataChunk), ok: true},
 		{name: "odd data chunk with its pad byte", wav: wavOf(fmtChunk, riffChunk("data", 3, []byte{1, 2, 3}, true)), ok: true},
+		// T10 (L12) regression rows.
+		{name: "odd unknown chunk with its pad byte", wav: wavOf(fmtChunk, riffChunk("note", 3, []byte("abc"), true), dataChunk), ok: true},
+		{name: "JUNK chunk of 0xFFFFFFFF bytes after data", wav: wavOf(fmtChunk, dataChunk, riffChunk("JUNK", 0xFFFFFFFF, nil, false))},
+		{name: "data chunk one byte past the end", wav: wavOf(fmtChunk, riffChunk("data", 5, []byte{1, 2, 3, 4}, false))},
 		{name: "odd data chunk without its pad byte", wav: wavOf(fmtChunk, riffChunk("data", 3, []byte{1, 2, 3}, false))},
 		{name: "two data chunks", wav: wavOf(fmtChunk, dataChunk, dataChunk)},
 		{name: "two fmt chunks", wav: wavOf(fmtChunk, fmtChunk, dataChunk)},

@@ -65,6 +65,15 @@ func TestRealToolsAudioLimits(t *testing.T) {
 		// US-014 L8: cover art is ignored; the duration is the audio's.
 		{name: "MP3 with a JPEG cover", sample: coverArtMP3(samples, "mjpeg"), want: accepted{media.AudioMPEG, time.Second, 2}},
 		{name: "MP3 with a PNG cover", sample: coverArtMP3(samples, "png"), want: accepted{media.AudioMPEG, time.Second, 2}},
+		// T10 (L12) regression rows. Every cover counts toward MaxStreams.
+		{name: "MP3 with 8 PNG covers", sample: coversMP3(samples, "covers-8.mp3", "png", "1", 8), reject: media.RejectionStreamCountExceeded},
+		// A cover does not exempt the MP3 from its duration rules.
+		{name: "MP3 with a cover whose Xing header says 59 s of 61 s", sample: lyingMP3(coversMP3(samples, "covers-61.mp3", "png", "61", 1), 59*48000/1152), reject: media.RejectionInvalidMetadata},
+		{name: "MP3 with a PNG cover at 60.001 s", sample: coversMP3(samples, "covers-long.mp3", "png", "60.001", 1), reject: media.RejectionDurationExceeded},
+		{name: "WAV whose RIFF size is 0xFFFFFFFF", sample: riffSized(wavAtLimit, 0xFFFFFFFF), reject: media.RejectionInvalidMetadata},
+		// ffmpeg lists the picture of a WAV id3 chunk as an attached
+		// picture, and WAV is not widened (L8): another type.
+		{name: "WAV with an id3 chunk holding a cover", sample: id3CoverWAV(samples), reject: media.RejectionUnsupportedKind},
 		{name: "MP3 after leading junk", sample: leadingJunk(mp3AtLimit), reject: media.RejectionUnsupportedKind},
 		// The gapless header still declares every frame, so only the decoded
 		// samples reveal the missing ones.
@@ -162,19 +171,81 @@ func audioSampleAt(dir, name string, rate int, duration string, outputArgs ...st
 // coverArtMP3 is an MP3 with a cover picture encoded with codec, which
 // ffprobe lists as a video stream with the attached_pic disposition.
 func coverArtMP3(dir, codec string) func(*testing.T) []byte {
+	return coversMP3(dir, "cover-"+codec+".mp3", codec, "1", 1)
+}
+
+// coversMP3 is an MP3 of duration seconds with covers 32x32 cover pictures
+// encoded with codec.
+func coversMP3(dir, name, codec, duration string, covers int) func(*testing.T) []byte {
+	return coversMP3Of(dir, name, codec, duration, covers, 32)
+}
+
+// coversMP3Of is coversMP3 with side x side covers.
+func coversMP3Of(dir, name, codec, duration string, covers, side int) func(*testing.T) []byte {
 	return func(t *testing.T) []byte {
 		t.Helper()
-		cover := filepath.Join(dir, "cover.png")
-		runFFmpeg(t, dir, "cover.png", "-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", cover)
-		output := filepath.Join(dir, "cover-"+codec+".mp3")
-		runFFmpeg(t, dir, "cover.mp3", "-hide_banner", "-v", "error", "-nostdin", "-y",
-			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-i", cover,
-			"-map", "0", "-map", "1", "-c:a", "libmp3lame", "-c:v", codec, "-disposition:v", "attached_pic", "-f", "mp3", output)
+		cover := filepath.Join(dir, "cover-"+strconv.Itoa(side)+".png")
+		// A huge cover decodes to 3 bytes a pixel, about 768 MB at 16000x16000.
+		pixels := "pal8"
+		if side > 4096 {
+			pixels = "rgb24"
+		}
+		runFFmpeg(t, dir, "cover.png", "-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s="+strconv.Itoa(side)+"x"+strconv.Itoa(side),
+			"-frames:v", "1", "-pix_fmt", pixels, cover)
+		output := filepath.Join(dir, name)
+		args := []string{"-hide_banner", "-v", "error", "-nostdin", "-y",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=" + duration}
+		for range covers {
+			args = append(args, "-i", cover)
+		}
+		for input := range covers + 1 {
+			args = append(args, "-map", strconv.Itoa(input))
+		}
+		videoCodec := codec
+		if side > 4096 {
+			// The huge PNG is stored as generated, not encoded again.
+			videoCodec = "copy"
+		}
+		args = append(args, "-c:a", "libmp3lame", "-c:v", videoCodec, "-disposition:v", "attached_pic", "-f", "mp3", output)
+		runFFmpeg(t, dir, name, args...)
 		contents, err := os.ReadFile(output)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return contents
+	}
+}
+
+// riffSized rewrites the RIFF size of a WAV.
+func riffSized(sample func(*testing.T) []byte, size uint32) func(*testing.T) []byte {
+	return func(t *testing.T) []byte {
+		wav := slices.Clone(sample(t))
+		binary.LittleEndian.PutUint32(wav[4:], size)
+		return wav
+	}
+}
+
+// id3CoverWAV is a one-second WAV followed by an id3 chunk holding the ID3
+// tag, with its cover picture, of an MP3 with a PNG cover.
+func id3CoverWAV(dir string) func(*testing.T) []byte {
+	wav := audioSample(dir, "id3-plain.wav", "1", "-c:a", "pcm_s16le", "-f", "wav")
+	mp3 := coverArtMP3(dir, "png")
+	return func(t *testing.T) []byte {
+		t.Helper()
+		tagged := mp3(t)
+		if !bytes.HasPrefix(tagged, []byte("ID3")) {
+			t.Fatal("the MP3 with a cover has no ID3 tag")
+		}
+		tag := tagged[:10+int(tagged[6])<<21|int(tagged[7])<<14|int(tagged[8])<<7|int(tagged[9])]
+		out := slices.Clone(wav(t))
+		out = append(out, "id3 "...)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(tag)))
+		out = append(out, tag...)
+		if len(tag)%2 == 1 {
+			out = append(out, 0)
+		}
+		binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8))
+		return out
 	}
 }
 
@@ -281,9 +352,18 @@ func corruptAudio(sample func(*testing.T) []byte, count int) func(*testing.T) []
 func lyingMP3(sample func(*testing.T) []byte, frames uint32) func(*testing.T) []byte {
 	return func(t *testing.T) []byte {
 		lying := slices.Clone(sample(t))
-		header := bytes.Index(lying[:4096], []byte("Info"))
+		// The header is in the first frame, after any ID3 tag.
+		start := 0
+		if bytes.HasPrefix(lying, []byte("ID3")) {
+			start = 10 + int(lying[6])<<21 | int(lying[7])<<14 | int(lying[8])<<7 | int(lying[9])
+		}
+		window := lying[start:min(len(lying), start+4096)]
+		header := bytes.Index(window, []byte("Info"))
 		if header < 0 {
-			header = bytes.Index(lying[:4096], []byte("Xing"))
+			header = bytes.Index(window, []byte("Xing"))
+		}
+		if header >= 0 {
+			header += start
 		}
 		if header < 0 || binary.BigEndian.Uint32(lying[header+4:])&1 == 0 {
 			t.Fatal("MP3 sample has no gapless header with a frame count")
@@ -291,4 +371,23 @@ func lyingMP3(sample func(*testing.T) []byte, frames uint32) func(*testing.T) []
 		binary.BigEndian.PutUint32(lying[header+8:], frames)
 		return lying
 	}
+}
+
+// TestRealToolsAudioHugeCoverExhaustsTheCgroup inspects an MP3 whose cover is
+// a 16000x16000 PNG: the tools decode the picture, which exceeds the
+// cgroup's memory limit, so the inspection is resources_exceeded and leaves
+// nothing behind (T10, L12). Only the delegated cgroup bounds the memory.
+func TestRealToolsAudioHugeCoverExhaustsTheCgroup(t *testing.T) {
+	if os.Getenv("PEPICANVAS_TEST_MEDIA_TOOLS") != "1" {
+		t.Skip("set PEPICANVAS_TEST_MEDIA_TOOLS=1 to run real-tool audio samples")
+	}
+	if os.Getenv("PEPICANVAS_TEST_CGROUP_ROOT") == "" {
+		t.Skip("PEPICANVAS_TEST_CGROUP_ROOT is not set to a disposable delegated cgroup")
+	}
+	samples := t.TempDir()
+	staging := t.TempDir()
+	contents := coversMP3Of(samples, "huge-cover.mp3", "png", "1", 1, 16000)(t)
+	_, err := newRealToolAdapter(t, staging, realToolRunner(t)).Inspect(context.Background(), bytes.NewReader(contents))
+	assertStagingRemoved(t, staging, nil)
+	assertRejectionCode(t, err, media.RejectionResourcesExceeded)
 }
