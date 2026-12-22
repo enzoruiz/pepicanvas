@@ -46,9 +46,10 @@ func (q *Queries) CreateCanvas(ctx context.Context, arg CreateCanvasParams) erro
 	return err
 }
 
-const deleteObject = `-- name: DeleteObject :exec
+const deleteObject = `-- name: DeleteObject :one
 DELETE FROM canvas_objects
 WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3
+RETURNING kind, content
 `
 
 type DeleteObjectParams struct {
@@ -57,9 +58,18 @@ type DeleteObjectParams struct {
 	ObjectID string
 }
 
-func (q *Queries) DeleteObject(ctx context.Context, arg DeleteObjectParams) error {
-	_, err := q.db.Exec(ctx, deleteObject, arg.TenantID, arg.CanvasID, arg.ObjectID)
-	return err
+type DeleteObjectRow struct {
+	Kind    string
+	Content string
+}
+
+// Returns the kind and content of the deleted object, so the delete can
+// remove the media reference a media object's content names.
+func (q *Queries) DeleteObject(ctx context.Context, arg DeleteObjectParams) (DeleteObjectRow, error) {
+	row := q.db.QueryRow(ctx, deleteObject, arg.TenantID, arg.CanvasID, arg.ObjectID)
+	var i DeleteObjectRow
+	err := row.Scan(&i.Kind, &i.Content)
+	return i, err
 }
 
 const getCanvas = `-- name: GetCanvas :one

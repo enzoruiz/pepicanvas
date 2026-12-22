@@ -73,9 +73,12 @@ UPDATE canvas_objects
 SET x = $4, y = $5, width = $6, height = $7, rotation = $8, z = $9
 WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
 
--- name: DeleteObject :exec
+-- name: DeleteObject :one
+-- Returns the kind and content of the deleted object, so the delete can
+-- remove the media reference a media object's content names.
 DELETE FROM canvas_objects
-WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3;
+WHERE tenant_id = $1 AND canvas_id = $2 AND object_id = $3
+RETURNING kind, content;
 
 -- name: LockTenantStatus :one
 -- Read after the canvas lock and held until commit, so a deactivation of the
