@@ -11,6 +11,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { AudioControls } from "./AudioControls";
 import { DeletePanel } from "./DeletePanel";
 import { TextPanel } from "./TextPanel";
 import { TransformPanel } from "./TransformPanel";
@@ -188,6 +189,8 @@ export function ModeratedCanvases({
           const key = `${membership.tenantId}/${membership.canvasId}`;
           const selectedId =
             selected?.key === key ? selected.objectId : undefined;
+          const audioSource = (content: string) =>
+            mediaContentUrl(membership.tenantId, membership.canvasId, content);
           return (
             <article key={key} aria-label="Moderated canvas">
               {canvas.ok ? (
@@ -214,33 +217,54 @@ export function ModeratedCanvases({
                       }
                     />
                   </div>
-                  <LockOwners
-                    tenantId={canvas.value.tenantId}
-                    canvasId={canvas.value.canvasId}
-                  />
-                  {session && (
-                    <>
-                      <TextPanel
-                        session={session}
-                        canvas={canvas.value}
-                        selectedId={selectedId}
-                        onChanged={() => void refresh(entry)}
-                      />
-                      <TransformPanel
-                        session={session}
-                        canvas={canvas.value}
-                        selectedId={selectedId}
-                        onChanged={() => void refresh(entry)}
-                      />
-                    </>
-                  )}
-                  {session && (
+                  {/* The audio list deletes through the DeletePanel's
+                      lock and confirmation (US-014 L16); an audio is never
+                      selected, so it offers no transform. */}
+                  {session ? (
                     <DeletePanel
                       session={session}
                       canvas={canvas.value}
                       selectedId={selectedId}
                       onChanged={() => void refresh(entry)}
-                    />
+                    >
+                      {({ requestDelete, busy }) => (
+                        <>
+                          <AudioControls
+                            objects={canvas.value.objects}
+                            mediaSource={audioSource}
+                            onDelete={requestDelete}
+                            deleteDisabled={busy}
+                          />
+                          <LockOwners
+                            tenantId={canvas.value.tenantId}
+                            canvasId={canvas.value.canvasId}
+                          />
+                          <TextPanel
+                            session={session}
+                            canvas={canvas.value}
+                            selectedId={selectedId}
+                            onChanged={() => void refresh(entry)}
+                          />
+                          <TransformPanel
+                            session={session}
+                            canvas={canvas.value}
+                            selectedId={selectedId}
+                            onChanged={() => void refresh(entry)}
+                          />
+                        </>
+                      )}
+                    </DeletePanel>
+                  ) : (
+                    <>
+                      <AudioControls
+                        objects={canvas.value.objects}
+                        mediaSource={audioSource}
+                      />
+                      <LockOwners
+                        tenantId={canvas.value.tenantId}
+                        canvasId={canvas.value.canvasId}
+                      />
+                    </>
                   )}
                 </>
               ) : (

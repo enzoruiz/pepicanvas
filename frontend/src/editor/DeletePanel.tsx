@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import {
   type Canvas,
@@ -41,6 +41,21 @@ interface Pending {
   operationId: string;
 }
 
+interface DeleteActionsProps {
+  requestDelete: (objectId: string) => void;
+  busy: boolean;
+}
+
+// Renders a DeletePanel's children with its delete actions.
+function DeleteActions({
+  render,
+  ...actions
+}: DeleteActionsProps & {
+  render: (actions: DeleteActionsProps) => ReactNode;
+}) {
+  return render(actions);
+}
+
 interface DeletePanelProps {
   session: Session;
   canvas: Canvas;
@@ -49,6 +64,11 @@ interface DeletePanelProps {
   // Called once per confirmed delete, so the canvas can be read again.
   onChanged?: () => void;
   newOperationId?: () => string;
+  // Renders controls that delete a given object through this panel's lock
+  // and confirmation, such as the editor's audio list (US-014), which lists
+  // objects the surface never draws. busy is true while a delete is under
+  // way or awaiting confirmation.
+  children?: (actions: DeleteActionsProps) => ReactNode;
 }
 
 export function DeletePanel({
@@ -57,6 +77,7 @@ export function DeletePanel({
   selectedId,
   onChanged,
   newOperationId = () => crypto.randomUUID(),
+  children,
 }: DeletePanelProps) {
   const { tenantId, canvasId } = canvas;
   // The object whose lock is held while the confirmation is open.
@@ -97,17 +118,17 @@ export function DeletePanel({
 
   const selected = canvas.objects.find((object) => object.id === selectedId);
 
-  async function start() {
+  async function start(objectId: string) {
     const controller = locks.current;
-    if (!selected || !controller) return;
+    if (!controller) return;
     setNotice(null);
     setError(null);
     setBusy(true);
     try {
-      const outcome = await controller.acquire(selected.id);
+      const outcome = await controller.acquire(objectId);
       if (outcome.kind === "granted") {
         pending.current = null;
-        setConfirming(selected.id);
+        setConfirming(objectId);
       } else if (outcome.kind === "denied") {
         setError(deniedMessage(outcome.holder));
       } else {
@@ -168,8 +189,19 @@ export function DeletePanel({
 
   return (
     <>
+      {children && (
+        <DeleteActions
+          render={children}
+          requestDelete={(objectId) => void start(objectId)}
+          busy={busy || confirming !== null}
+        />
+      )}
       {selected && !confirming && (
-        <button type="button" disabled={busy} onClick={() => void start()}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void start(selected.id)}
+        >
           Delete selected object
         </button>
       )}

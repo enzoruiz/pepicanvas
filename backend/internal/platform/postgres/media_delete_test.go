@@ -20,18 +20,17 @@ type deleteCommits struct{ n atomic.Int64 }
 func (c *deleteCommits) record(canvas.Key) { c.n.Add(1) }
 
 // mediaObject uploads bytes as reference ref and returns the canvas object
-// that points to it: the image or video object of an object-creating
-// completion, or, for audio, which no upload places on the canvas yet, an
-// audio object created with the reference as its content.
-func mediaObject(t *testing.T, store media.Store, canvases canvas.Store, kind media.Kind, bytes int64, ref string) (objectID, assetID string) {
+// that points to it: the object of an object-creating completion, the image
+// or video object, or for audio the audio control the upload creates
+// (US-014), which has no size.
+func mediaObject(t *testing.T, store media.Store, _ canvas.Store, kind media.Kind, bytes int64, ref string) (objectID, assetID string) {
 	t.Helper()
 	reserved := run(t, store, mediaA, media.Reserve{DeclaredBytes: bytes})
+	complete := media.Complete{AssetID: reserved.AssetID, ReferenceID: ref, Kind: kind, Object: true, ObjectWidth: 16, ObjectHeight: 9}
 	if kind == media.KindAudio {
-		run(t, store, mediaA, media.Complete{AssetID: reserved.AssetID, ReferenceID: ref, Kind: kind})
-		created := apply(t, canvases, mediaCanvas(mediaA), canvas.CreateObject{Kind: canvas.KindAudio, Content: ref, Transform: canvas.Transform{Width: 1, Height: 1}})
-		return created.ObjectID, reserved.AssetID
+		complete.ObjectWidth, complete.ObjectHeight = 0, 0
 	}
-	run(t, store, mediaA, media.Complete{AssetID: reserved.AssetID, ReferenceID: ref, Kind: kind, Object: true, ObjectWidth: 16, ObjectHeight: 9})
+	run(t, store, mediaA, complete)
 	return reserved.AssetID, reserved.AssetID
 }
 

@@ -1325,7 +1325,82 @@ describe("uploadMedia", () => {
     expect(calls[0].headers["Content-Type"]).toBe("video/mp4");
   });
 
-  it.each(["", "audio/mpeg", "application/pdf", "text/plain"])(
+  // US-014: MP3 and WAV declare their type and create an audio control.
+  it.each(["audio/mpeg", "audio/wav"])(
+    "declares the audio type %s and reports its audio control",
+    async (type) => {
+      replies.push(
+        json(201, {
+          ...uploaded,
+          kind: "audio",
+          object_id: "dddddddddddddddddddddddddddddddd",
+        }),
+      );
+
+      expect(
+        await uploadMedia("csrf", tenantId, canvasId, {
+          operationId: "op-1",
+          referenceId: "ref-1",
+          file: new File(["1"], "sound", { type }),
+        }),
+      ).toStrictEqual({
+        ok: true,
+        value: {
+          assetId: "dddddddddddddddddddddddddddddddd",
+          kind: "audio",
+          objectId: "dddddddddddddddddddddddddddddddd",
+          usage,
+        },
+      });
+      expect(calls[0].headers["Content-Type"]).toBe(type);
+    },
+  );
+
+  // Browsers name the same formats with older aliases.
+  it.each([
+    ["audio/x-wav", "audio/wav"],
+    ["audio/wave", "audio/wav"],
+    ["audio/vnd.wave", "audio/wav"],
+    ["audio/mp3", "audio/mpeg"],
+    ["AUDIO/MPEG", "audio/mpeg"],
+  ])("declares the alias %s as %s", async (type, declared) => {
+    replies.push(json(201, { ...uploaded, kind: "audio" }));
+
+    await uploadMedia("csrf", tenantId, canvasId, {
+      operationId: "op-1",
+      referenceId: "ref-1",
+      file: new File(["1"], "sound", { type }),
+    });
+
+    expect(calls[0].headers["Content-Type"]).toBe(declared);
+  });
+
+  it.each([
+    "audio/flac",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/webm",
+    "audio/x-m4a",
+  ])(
+    "rejects the unsupported audio type %s before any request",
+    async (type) => {
+      const result = await uploadMedia("csrf", tenantId, canvasId, {
+        operationId: "op-1",
+        referenceId: "ref-1",
+        file: new File(["1"], "sound", { type }),
+      });
+
+      expect(result).toStrictEqual({
+        ok: false,
+        error: "media_rejected",
+        reason: "unsupported_kind",
+      });
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each(["", "application/pdf", "text/plain"])(
     "sends the undeclared type for a file of type %o",
     async (type) => {
       replies.push(json(201, uploaded));

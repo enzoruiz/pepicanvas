@@ -23,3 +23,8 @@ func Fit(area Dimensions, width, height int) Transform {
 func scale(value, num, den int) int {
 	return (2*value*num + den) / (2 * den)
 }
+
+// ControlTransform places an object that has no visual representation, the
+// audio control of an audio upload (US-014): one pixel at the origin, which
+// the canvas surfaces never draw.
+var ControlTransform = Transform{Width: 1, Height: 1}

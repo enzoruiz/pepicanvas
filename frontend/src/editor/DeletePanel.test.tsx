@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Canvas, CanvasObject } from "../auth/api";
 import { type Call, json, type Reply, stubFetch } from "../test/fetchStub";
+import { AudioControls } from "./AudioControls";
 import { DeletePanel } from "./DeletePanel";
 
 let calls: Call[];
@@ -352,5 +353,151 @@ describe("DeletePanel", () => {
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls[2]).toMatchObject({ method: "DELETE", path: lockSessionPath });
     expect(calls.some((call) => call.path === mutationsPath)).toBe(false);
+  });
+});
+
+// US-014 L16: each audio in the editor's audio list gets this delete, with
+// the same lock, confirmation, no undo, and messages; audio is never drawn,
+// so it is never the selected object.
+describe("DeletePanel for the audio list", () => {
+  const audioObject: CanvasObject = {
+    id: "obj-audio",
+    kind: "audio",
+    content: "reference-3",
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    rotation: 0,
+    z: 3,
+  };
+  const withAudio: Canvas = { ...canvas, objects: [imageObject, audioObject] };
+
+  function renderWithAudio(onChanged = vi.fn()) {
+    let operations = 0;
+    render(
+      <DeletePanel
+        session={session}
+        canvas={withAudio}
+        onChanged={onChanged}
+        newOperationId={() => `operation-${String(++operations)}`}
+      >
+        {({ requestDelete, busy }) => (
+          <AudioControls
+            objects={withAudio.objects}
+            mediaSource={(content) => `/media/${content}`}
+            onDelete={requestDelete}
+            deleteDisabled={busy}
+          />
+        )}
+      </DeletePanel>,
+    );
+    return { onChanged };
+  }
+
+  async function startDeletingAudio() {
+    replies.push(lockOpened, acquired("obj-audio"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Audio 1" }));
+    await screen.findByRole("alertdialog", { name: "Delete object" });
+  }
+
+  it("deletes a listed audio under its lock after confirming", async () => {
+    const { onChanged } = renderWithAudio();
+    expect(calls).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Delete selected object" }),
+    ).not.toBeInTheDocument();
+
+    await startDeletingAudio();
+    expect(calls[1]).toMatchObject({
+      path: `${lockSessionPath}/acquire`,
+      body: { object_id: "obj-audio" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Delete Audio 1" }),
+    ).toBeDisabled();
+    expectNoRecovery();
+
+    replies.push(deleted("obj-audio"), released, ended);
+    fireEvent.click(
+      confirmation().getByRole("button", { name: "Delete permanently" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Object deleted.",
+    );
+    await waitFor(() => expect(calls).toHaveLength(5));
+    expect(calls[2]).toMatchObject({
+      path: mutationsPath,
+      body: {
+        operation_id: "operation-2",
+        lock_session_id: "pls-1",
+        type: "delete_object",
+        mutation: { object_id: "obj-audio" },
+      },
+    });
+    expect(calls[3]).toMatchObject({
+      path: `${lockSessionPath}/release`,
+      body: { object_id: "obj-audio", reason: "finished" },
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a listed audio and releases its lock on cancel", async () => {
+    const { onChanged } = renderWithAudio();
+
+    await startDeletingAudio();
+    replies.push(released, ended);
+    fireEvent.click(confirmation().getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(calls).toHaveLength(4));
+    expect(calls[2]).toMatchObject({
+      path: `${lockSessionPath}/release`,
+      body: { object_id: "obj-audio", reason: "cancelled" },
+    });
+    expect(calls.some((call) => call.path === mutationsPath)).toBe(false);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Delete Audio 1" }),
+    ).not.toBeDisabled();
+  });
+
+  it("shows the delete failure message for a listed audio", async () => {
+    const { onChanged } = renderWithAudio();
+
+    await startDeletingAudio();
+    replies.push(
+      json(403, { error: "forbidden", detail: "media/t2/c1/b3 tenant cccc" }),
+      released,
+      ended,
+    );
+    fireEvent.click(
+      confirmation().getByRole("button", { name: "Delete permanently" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This object no longer exists, or you can no longer edit this canvas.",
+    );
+    expect(document.body.textContent).not.toContain("media/");
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("names the holder of a listed audio's denied lock", async () => {
+    renderWithAudio();
+
+    replies.push(
+      lockOpened,
+      json(200, {
+        outcome: "denied",
+        object_id: "obj-audio",
+        holder: { name: "bob@example.com", mine: false },
+      }),
+      ended,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete Audio 1" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "bob@example.com is using this object.",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

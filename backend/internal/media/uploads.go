@@ -97,8 +97,8 @@ type UploadRequest struct {
 }
 
 // UploadResult is the outcome of a successful upload. ObjectID is the canvas
-// image or video object the upload created, equal to AssetID, or "" when it
-// created none.
+// image, video or audio object the upload created, equal to AssetID, or ""
+// when it created none.
 type UploadResult struct {
 	AssetID  string
 	ObjectID string
@@ -110,7 +110,8 @@ type UploadResult struct {
 // failure after the reservation releases it and deletes the stored bytes. A
 // non-replacing image or GIF upload completes with a canvas image object, and
 // a non-replacing video upload with a canvas video object, at its decoded
-// size; a replacement and audio create none.
+// size; a non-replacing audio upload completes with its audio control. A
+// replacement creates none.
 type Uploads struct {
 	store     Store
 	storage   Storage
@@ -184,11 +185,15 @@ func (u *Uploads) Upload(ctx context.Context, req UploadRequest) (UploadResult, 
 	}
 	complete := Complete{AssetID: reserved.AssetID, ReferenceID: req.ReferenceID, Kind: inspection.Kind}
 	if createsObject(inspection.Kind, req.Replace) {
-		size, ok := naturalSize(inspection)
-		if !ok {
-			return UploadResult{}, u.abort(ctx, req, reserved, newRejection(RejectionInvalidMetadata))
+		complete.Object = true
+		// An audio control has no size.
+		if inspection.Kind != KindAudio {
+			size, ok := naturalSize(inspection)
+			if !ok {
+				return UploadResult{}, u.abort(ctx, req, reserved, newRejection(RejectionInvalidMetadata))
+			}
+			complete.ObjectWidth, complete.ObjectHeight = size.Width, size.Height
 		}
-		complete.Object, complete.ObjectWidth, complete.ObjectHeight = true, size.Width, size.Height
 	}
 	completed, err := u.store.Apply(ctx, req.Key, stage(req.Operation, completeSuffix), complete)
 	if err != nil {
@@ -232,7 +237,10 @@ func (u *Uploads) collided(ctx context.Context, req UploadRequest, reserved Resu
 func (u *Uploads) replay(ctx context.Context, req UploadRequest, asset Asset) (UploadResult, error) {
 	complete := Complete{AssetID: asset.ID, ReferenceID: req.ReferenceID, Kind: asset.Kind}
 	if createsObject(asset.Kind, req.Replace) {
-		complete.Object, complete.ObjectWidth, complete.ObjectHeight = true, 1, 1
+		complete.Object = true
+		if asset.Kind != KindAudio {
+			complete.ObjectWidth, complete.ObjectHeight = 1, 1
+		}
 	}
 	completed, err := u.store.Apply(ctx, req.Key, stage(req.Operation, completeSuffix), complete)
 	if err != nil {
@@ -242,10 +250,10 @@ func (u *Uploads) replay(ctx context.Context, req UploadRequest, asset Asset) (U
 }
 
 // createsObject reports whether an upload's completion creates a canvas
-// object: only a non-replacing image, GIF or video upload does (US-011,
-// US-012); audio objects belong to US-014.
+// object: every non-replacing upload does, an image, GIF or video object
+// (US-011, US-012) or an audio control (US-014).
 func createsObject(kind Kind, replace bool) bool {
-	return !replace && (kind == KindImage || kind == KindGIF || kind == KindVideo)
+	return !replace && (kind == KindImage || kind == KindGIF || kind == KindVideo || kind == KindAudio)
 }
 
 // naturalSize is the decoded size of an image or a video, whose every frame

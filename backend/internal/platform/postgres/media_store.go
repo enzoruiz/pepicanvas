@@ -37,7 +37,7 @@ const expiryOperationID = "reservation-expiry"
 // bumps its usage version and writes one media usage outbox record, so the
 // realtime actor learns every committed usage (CTRL-CONS-01).
 //
-// A Complete with Object also creates the asset's canvas image or video
+// A Complete with Object also creates the asset's canvas image, video or audio
 // object, bumps the canvas revision, and writes its create_object outbox
 // record in the same transaction. It locks the canvas row before the quota row: MediaStore and
 // CanvasStore take their row locks in the order canvas -> quota -> tenant,
@@ -516,24 +516,29 @@ func lockCanvasArea(ctx context.Context, q *db.Queries, key media.CanvasKey) (ca
 }
 
 // createMediaObject inserts the object of an object-creating completion, an
-// image object for an image or a GIF and a video object for a video: its ID
-// is the asset ID and its content the reference, fitted into the locked
-// canvas area with its aspect preserved, keeping its decoded size as the
-// aspect of every later resize, and placed on top, with the create_object
-// outbox record under the media operation, as CanvasStore.Apply
-// writes for a canvas.CreateObject. Video playback is not stored.
+// image object for an image or a GIF, a video object for a video and an
+// audio control for audio: its ID is the asset ID and its content the
+// reference, placed on top, a visual object fitted into the locked canvas
+// area with its aspect preserved, keeping its decoded size as the aspect of
+// every later resize (US-009), and an audio control at
+// canvas.ControlTransform with no aspect, with the create_object outbox
+// record under the media operation, as CanvasStore.Apply writes for a
+// canvas.CreateObject. Playback is not stored.
 func createMediaObject(ctx context.Context, q *db.Queries, key media.CanvasKey, operation media.Operation, c media.Complete, area canvas.Dimensions, now time.Time) error {
 	canvasKey := canvas.Key{TenantID: key.TenantID, CanvasID: key.CanvasID}
 	canvasOperation := canvas.Operation{ID: operation.ID, CorrelationID: operation.CorrelationID}
-	objectKind := canvas.KindImage
-	if c.Kind == media.KindVideo {
-		objectKind = canvas.KindVideo
+	mutation := canvas.CreateObject{Kind: canvas.KindImage, Content: c.ReferenceID}
+	switch c.Kind {
+	case media.KindAudio:
+		// An audio control has no natural size, so it keeps no aspect.
+		mutation.Kind, mutation.Transform = canvas.KindAudio, canvas.ControlTransform
+	case media.KindVideo:
+		mutation.Kind = canvas.KindVideo
 	}
-	// The object keeps the aspect of its decoded media (US-009).
-	mutation := canvas.CreateObject{
-		Kind: objectKind, Content: c.ReferenceID,
-		Transform: canvas.Fit(area, c.ObjectWidth, c.ObjectHeight),
-		Aspect:    canvas.Aspect{Width: c.ObjectWidth, Height: c.ObjectHeight},
+	if mutation.Kind != canvas.KindAudio {
+		// The object keeps the aspect of its decoded media (US-009).
+		mutation.Transform = canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)
+		mutation.Aspect = canvas.Aspect{Width: c.ObjectWidth, Height: c.ObjectHeight}
 	}
 	if err := canvas.Validate(canvasKey, canvasOperation, mutation); err != nil {
 		return err

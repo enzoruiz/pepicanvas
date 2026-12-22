@@ -129,11 +129,12 @@ type Reserve struct {
 // ReferenceID must be the replaced reference, which moves to the new asset;
 // the old asset is released when that was its last reference.
 //
-// With Object, the same transaction also creates the canvas object that shows
-// the asset, an image object for an image or a GIF and a video object for a
-// video; no other kind has one. Its ID is the asset ID, its content
-// ReferenceID, and it is placed from the natural size ObjectWidth x
-// ObjectHeight. The size is set exactly when Object is. The fingerprint includes Object but not the size:
+// With Object, the same transaction also creates the canvas object of the
+// asset, an image object for an image or a GIF, a video object for a video
+// and an audio control for audio. Its ID is the asset ID and its content
+// ReferenceID. A visual object is placed from the natural size ObjectWidth x
+// ObjectHeight, set exactly when Object is; an audio control has no size and
+// a fixed place (US-014). The fingerprint includes Object but not the size:
 // the size is decoded from the same stored bytes as the rest of the command,
 // so it adds no intent, and a retry that replays a ready asset cannot read it.
 type Complete struct {
@@ -313,8 +314,11 @@ func (c Complete) validate() error {
 		}
 		return nil
 	}
-	if c.Kind != KindImage && c.Kind != KindGIF && c.Kind != KindVideo {
-		return fmt.Errorf("%w: only an image, GIF or video completion has an object", ErrInvalid)
+	if c.Kind == KindAudio {
+		if c.ObjectWidth != 0 || c.ObjectHeight != 0 {
+			return fmt.Errorf("%w: an audio control has no object size", ErrInvalid)
+		}
+		return nil
 	}
 	if c.ObjectWidth < 1 || c.ObjectWidth > MaxObjectSide || c.ObjectHeight < 1 || c.ObjectHeight > MaxObjectSide {
 		return fmt.Errorf("%w: object size must be within 1 and %d", ErrInvalid, MaxObjectSide)

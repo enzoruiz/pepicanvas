@@ -57,28 +57,28 @@
       "filename": "tone.flac",
       "generation_args": ["-hide_banner", "-v", "error", "-nostdin", "-y", "-fflags", "+bitexact", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-map_metadata", "-1", "-threads", "1", "-c:a", "flac", "-compression_level", "5", "-flags:a", "+bitexact", "-f", "flac"],
       "sha256": "fc15f61dcbc1bb8d5c1829a2cca66a86c158af83c601e56efe08dd567e31ca79",
-      "kind": "audio", "container": "flac", "audio_codec": "flac", "duration_ns": 1000000000, "stream_count": 1
+      "kind": "audio", "container": "flac", "audio_codec": "flac", "duration_ns": 1000000000, "stream_count": 1, "rejection": "unsupported_kind"
     },
     {
       "id": "ogg-vorbis",
       "filename": "tone-vorbis.ogg",
       "generation_args": ["-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-map_metadata", "-1", "-threads", "1", "-c:a", "libvorbis", "-q:a", "4", "-flags:a", "+bitexact", "-serial_offset", "0", "-fflags", "+bitexact", "-f", "ogg"],
       "sha256": "18691b46a0e2b5643f6110f968d9b964c73101758c81c966bd8f26b83d138900",
-      "kind": "audio", "container": "ogg", "audio_codec": "vorbis", "duration_ns": 1000000000, "stream_count": 1
+      "kind": "audio", "container": "ogg", "audio_codec": "vorbis", "duration_ns": 1000000000, "stream_count": 1, "rejection": "unsupported_kind"
     },
     {
       "id": "ogg-opus",
       "filename": "tone-opus.ogg",
       "generation_args": ["-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-map_metadata", "-1", "-threads", "1", "-c:a", "opus", "-strict", "experimental", "-b:a", "64k", "-flags:a", "+bitexact", "-serial_offset", "0", "-fflags", "+bitexact", "-f", "ogg"],
       "sha256": "7999a0cae506cbd3a5e38b8bcf6cbd935a188b908bab408d43e6bea0592913de",
-      "kind": "audio", "container": "ogg", "audio_codec": "opus", "duration_ns": 1002500000, "stream_count": 1
+      "kind": "audio", "container": "ogg", "audio_codec": "opus", "duration_ns": 1002500000, "stream_count": 1, "rejection": "unsupported_kind"
     },
     {
       "id": "m4a-aac",
       "filename": "tone.m4a",
       "generation_args": ["-hide_banner", "-v", "error", "-nostdin", "-y", "-fflags", "+bitexact", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-map_metadata", "-1", "-threads", "1", "-c:a", "aac", "-b:a", "64k", "-flags:a", "+bitexact", "-movflags", "+faststart", "-f", "ipod"],
       "sha256": "ea502b85fa4b54ded68271352505820319f5e3e84ae96376bc97a7eba10e5da8",
-      "kind": "audio", "container": "iso_base_media", "audio_codec": "aac", "duration_ns": 1000000000, "stream_count": 1
+      "kind": "audio", "container": "iso_base_media", "audio_codec": "aac", "duration_ns": 1000000000, "stream_count": 1, "rejection": "unsupported_kind"
     },
     {
       "id": "mp4-h264-aac",

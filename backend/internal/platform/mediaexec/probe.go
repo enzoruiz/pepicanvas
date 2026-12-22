@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/media"
@@ -81,8 +82,6 @@ const (
 	containerGIF          container = "gif"
 	containerMP3          container = "mp3"
 	containerWAV          container = "wav"
-	containerFLAC         container = "flac"
-	containerOgg          container = "ogg"
 	containerISOBaseMedia container = "iso_base_media"
 )
 
@@ -96,6 +95,17 @@ type normalizedFormat struct {
 	// match, and declaredFrames the video frame count the decode must reach.
 	declared       media.Dimensions
 	declaredFrames int
+	// sampleRate and timeBase are the declared audio stream rate and time
+	// base, 1/N with N a multiple of the rate, in which every decoded
+	// frame's duration must be its samples at that rate.
+	sampleRate int64
+	timeBase   [2]int64
+}
+
+// gapless reports whether the decoder may trim encoder delay and padding
+// that the declared duration still counts: only MP3 has a gapless header.
+func (format normalizedFormat) gapless() bool {
+	return format.container == containerMP3
 }
 
 // mediaType is the content-derived type of the classified container.
@@ -110,17 +120,10 @@ func (format normalizedFormat) mediaType() string {
 	case containerGIF:
 		return "image/gif"
 	case containerMP3:
-		return "audio/mpeg"
+		return media.AudioMPEG
 	case containerWAV:
-		return "audio/wav"
-	case containerFLAC:
-		return "audio/flac"
-	case containerOgg:
-		return "audio/ogg"
+		return media.AudioWAV
 	case containerISOBaseMedia:
-		if format.videoCodec == "" {
-			return "audio/mp4"
-		}
 		return "video/mp4"
 	default:
 		return ""
@@ -144,11 +147,20 @@ type probeStream struct {
 	Height    int             `json:"height"`
 	Duration  json.RawMessage `json:"duration"`
 	Frames    string          `json:"nb_frames"`
+	// SampleRate and TimeBase describe an audio stream's samples.
+	SampleRate string `json:"sample_rate"`
+	TimeBase   string `json:"time_base"`
+	// Disposition marks an attached picture, the cover art of an MP3.
+	Disposition probeDisposition `json:"disposition"`
 	// SampleAspectRatio, Tags and SideData describe how the stream
 	// displays; only a video stream must display as its decoded frames.
 	SampleAspectRatio string            `json:"sample_aspect_ratio"`
 	Tags              probeStreamTags   `json:"tags"`
 	SideData          []probeStreamSide `json:"side_data_list"`
+}
+
+type probeDisposition struct {
+	AttachedPic int `json:"attached_pic"`
 }
 
 type probeStreamTags struct {
@@ -256,13 +268,10 @@ func classify(document probeDocument, inputBytes int64, formatDuration time.Dura
 	case "gif":
 		return classifyGIF(base, videos, audios, formatDuration, formatHasDuration)
 	case "mp3":
-		return classifyAudio(base, videos, audios, containerMP3, formatDuration, formatHasDuration, func(codec string) bool { return codec == "mp3" })
+		// Cover art is ignored (US-014 L8): neither inspected nor decoded.
+		return classifyAudio(base, withoutAttachedPictures(videos), audios, containerMP3, formatDuration, formatHasDuration, func(codec string) bool { return codec == "mp3" })
 	case "wav":
 		return classifyAudio(base, videos, audios, containerWAV, formatDuration, formatHasDuration, isApprovedWAVCodec)
-	case "flac":
-		return classifyAudio(base, videos, audios, containerFLAC, formatDuration, formatHasDuration, func(codec string) bool { return codec == "flac" })
-	case "ogg":
-		return classifyAudio(base, videos, audios, containerOgg, formatDuration, formatHasDuration, func(codec string) bool { return codec == "vorbis" || codec == "opus" })
 	case "mov,mp4,m4a,3gp,3g2,mj2":
 		return classifyISOBaseMedia(base, videos, audios, formatDuration, formatHasDuration)
 	default:
@@ -296,6 +305,19 @@ func splitStreams(streams []probeStream) ([]probeStream, []probeStream, bool) {
 		}
 	}
 	return videos, audios, true
+}
+
+// withoutAttachedPictures drops the video streams that are attached
+// pictures, the cover art an MP3 carries in its ID3 tag; any other video
+// stream stays and makes the file another type.
+func withoutAttachedPictures(videos []probeStream) []probeStream {
+	var kept []probeStream
+	for _, stream := range videos {
+		if stream.Disposition.AttachedPic != 1 {
+			kept = append(kept, stream)
+		}
+	}
+	return kept
 }
 
 func classifyImage2(base media.Inspection, videos, audios []probeStream, hasDuration bool) (media.Inspection, normalizedFormat, ErrorCode) {
@@ -350,7 +372,7 @@ func classifyGIF(base media.Inspection, videos, audios []probeStream, formatDura
 }
 
 func classifyAudio(base media.Inspection, videos, audios []probeStream, normalizedContainer container, formatDuration time.Duration, formatHasDuration bool, codecAllowed func(string) bool) (media.Inspection, normalizedFormat, ErrorCode) {
-	if len(videos) != 0 || len(audios) != 1 || !codecAllowed(audios[0].CodecName) {
+	if len(videos) != 0 || len(audios) != 1 || !codecAllowed(audios[0].CodecName) || audios[0].Disposition.AttachedPic != 0 {
 		return media.Inspection{}, normalizedFormat{}, ErrorUnsupportedMedia
 	}
 	if audios[0].Width != 0 || audios[0].Height != 0 {
@@ -360,14 +382,38 @@ func classifyAudio(base media.Inspection, videos, audios []probeStream, normaliz
 	if !ok {
 		return media.Inspection{}, normalizedFormat{}, ErrorInvalidProbe
 	}
+	rate, timeBase, ok := parseSampleClock(audios[0].SampleRate, audios[0].TimeBase)
+	if !ok {
+		return media.Inspection{}, normalizedFormat{}, ErrorInvalidProbe
+	}
 	base.Kind = media.KindAudio
 	base.Duration = duration
-	return base, normalizedFormat{container: normalizedContainer, audioCodec: audios[0].CodecName}, ""
+	return base, normalizedFormat{container: normalizedContainer, audioCodec: audios[0].CodecName, sampleRate: rate, timeBase: timeBase}, ""
 }
 
+// parseSampleClock parses a positive sample rate and a time base 1/N whose N
+// is a multiple of it, so a sample lasts a whole number of time base units.
+func parseSampleClock(sampleRate, timeBase string) (int64, [2]int64, bool) {
+	rate, err := strconv.ParseInt(sampleRate, 10, 32)
+	if err != nil || rate <= 0 {
+		return 0, [2]int64{}, false
+	}
+	numerator, denominator, found := strings.Cut(timeBase, "/")
+	if !found || numerator != "1" {
+		return 0, [2]int64{}, false
+	}
+	units, err := strconv.ParseInt(denominator, 10, 32)
+	if err != nil || units <= 0 || units%rate != 0 {
+		return 0, [2]int64{}, false
+	}
+	return rate, [2]int64{1, units}, true
+}
+
+// classifyISOBaseMedia accepts only video: audio-only ISO media (M4A) is not
+// an approved audio format (US-014).
 func classifyISOBaseMedia(base media.Inspection, videos, audios []probeStream, formatDuration time.Duration, formatHasDuration bool) (media.Inspection, normalizedFormat, ErrorCode) {
 	if len(videos) == 0 {
-		return classifyAudio(base, videos, audios, containerISOBaseMedia, formatDuration, formatHasDuration, func(codec string) bool { return codec == "aac" })
+		return media.Inspection{}, normalizedFormat{}, ErrorUnsupportedMedia
 	}
 	return classifyVideo(base, videos, audios, containerISOBaseMedia, "h264", "aac", formatDuration, formatHasDuration)
 }

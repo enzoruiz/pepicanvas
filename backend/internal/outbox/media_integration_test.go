@@ -213,6 +213,11 @@ var objectCases = []objectCase{
 		name: "portrait video", kind: media.KindVideo, width: 1080, height: 1920,
 		want: canvas.CreateObject{Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}, Aspect: canvas.Aspect{Width: 1080, Height: 1920}},
 	},
+	// US-014 S8, S12: an audio control has no size and a fixed transform.
+	{
+		name: "audio control", kind: media.KindAudio,
+		want: canvas.CreateObject{Kind: canvas.KindAudio, Content: "ref-1", Transform: canvas.Transform{Width: 1, Height: 1}},
+	},
 }
 
 // createdObject decodes the create_object mutation of a hub event.
@@ -293,11 +298,11 @@ func objectCommittedBeforeACrashIsDeliveredOnce(t *testing.T, tc objectCase) {
 	}
 }
 
-// US-011 S7, S12, US-012 S7, S12: an image or video completion that fails
+// US-011 S7, S12, US-012 S7, S12, US-014 S7, S12: an image, video or audio completion that fails
 // at COMMIT, after its object and records were written, leaves no asset,
 // object, revision, or record, and the hub never confirms the object.
 func TestImageObjectFailedAtCommitNeverReachesTheHub(t *testing.T) {
-	for _, kind := range []media.Kind{media.KindImage, media.KindVideo} {
+	for _, kind := range []media.Kind{media.KindImage, media.KindVideo, media.KindAudio} {
 		t.Run(string(kind), func(t *testing.T) { objectFailedAtCommitNeverReachesTheHub(t, kind) })
 	}
 }
@@ -325,6 +330,9 @@ func objectFailedAtCommitNeverReachesTheHub(t *testing.T, kind media.Kind) {
 		t.Fatalf("install commit fault: %v", err)
 	}
 	complete := media.Complete{AssetID: reserved.AssetID, ReferenceID: "ref-1", Kind: kind, Object: true, ObjectWidth: 16, ObjectHeight: 16}
+	if kind == media.KindAudio {
+		complete.ObjectWidth, complete.ObjectHeight = 0, 0
+	}
 	if _, err := mediaStore.Apply(ctx, mediaKey(key), media.Operation{ID: "upload-1/complete"}, complete); err == nil || !strings.Contains(err.Error(), "injected commit failure") {
 		t.Fatalf("Complete with a commit fault = %v, want the injected failure", err)
 	}

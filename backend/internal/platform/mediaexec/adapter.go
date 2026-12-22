@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/enzoruiz/pepicanvas/backend/internal/media"
 	"github.com/enzoruiz/pepicanvas/backend/internal/platform/telemetry"
@@ -131,6 +132,18 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 		}
 	}
 	inspection.MediaType = format.mediaType()
+	// An audio file must start as the content route serves it, and its
+	// duration is the one its decoded frames establish (US-014).
+	if inspection.Kind == media.KindAudio {
+		if err := checkStagedAudio(input, inspection.MediaType); err != nil {
+			return media.Inspection{}, rejectContent(err, "")
+		}
+		decoded, err := adapter.decodedAudio(ctx, execution, budget, dir, input, inspection, format)
+		if err != nil {
+			return media.Inspection{}, err
+		}
+		inspection.Duration = decoded
+	}
 	if err := media.Validate(inspection, adapter.config.Limits); err != nil {
 		return media.Inspection{}, err
 	}
@@ -152,7 +165,11 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 			return media.Inspection{}, rejectContent(err, "")
 		}
 	}
-	_, diagnosed, err := adapter.run(ctx, execution, budget, decodeCommand(adapter.config, dir, input))
+	decode := decodeCommand(adapter.config, dir, input)
+	if inspection.Kind == media.KindAudio {
+		decode = audioDecodeCommand(adapter.config, dir, input)
+	}
+	_, diagnosed, err := adapter.run(ctx, execution, budget, decode)
 	if err != nil {
 		return media.Inspection{}, rejectContent(err, media.RejectionDecodeFailed)
 	}
@@ -178,6 +195,65 @@ func checkStagedGIF(input string) error {
 	}
 	defer file.Close()
 	return gifFramesFitScreen(file)
+}
+
+// decodedAudio validates the declared audio before decoding it, with the
+// shortest duration the declared one allows, then runs the sample probe and
+// returns the decoded duration, which the declared one must not contradict.
+// A probe that overflows the output budget lists more frames than any audio
+// within the limits has.
+func (adapter *Adapter) decodedAudio(ctx context.Context, execution Execution, budget *captureBudget, dir, input string, inspection media.Inspection, format normalizedFormat) (time.Duration, error) {
+	shortest := inspection
+	shortest.Duration = max(inspection.Duration-gaplessTrim(format)-audioDurationSlack, time.Nanosecond)
+	if err := media.Validate(shortest, adapter.config.Limits); err != nil {
+		return 0, err
+	}
+	frames, _, err := adapter.run(ctx, execution, budget, sampleCommand(adapter.config, dir, input))
+	if adapterError, ok := errors.AsType[*Error](err); ok && adapterError.Code() == ErrorOutputOverflow {
+		err = newError(ErrorInvalidFrames)
+	}
+	if err != nil {
+		return 0, rejectContent(err, media.RejectionDecodeFailed)
+	}
+	decoded, err := decodedAudioDuration(format, frames)
+	if err == nil {
+		err = checkAudioDuration(format, inspection.Duration, decoded)
+	}
+	if err != nil {
+		return 0, rejectContent(err, "")
+	}
+	return decoded, nil
+}
+
+// checkStagedAudio requires the staged input to sniff as mediaType, the rule
+// the content route applies to the bytes it serves.
+func checkStagedAudio(input, mediaType string) error {
+	file, err := os.Open(input)
+	if err != nil {
+		return newError(ErrorStagingFailed)
+	}
+	defer file.Close()
+	head := make([]byte, 16)
+	count, err := io.ReadFull(file, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return newError(ErrorStagingFailed)
+	}
+	if media.SniffAudio(head[:count]) != mediaType {
+		return newError(ErrorUnsupportedMedia)
+	}
+	// Readers disagree on a WAV with more chunks than one fmt and one data
+	// chunk, so it must be exactly its chunks (US-014 T9).
+	if mediaType == media.AudioWAV {
+		info, err := file.Stat()
+		if err != nil {
+			return newError(ErrorStagingFailed)
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return newError(ErrorStagingFailed)
+		}
+		return wavChunksWellFormed(file, info.Size())
+	}
+	return nil
 }
 
 // checkStagedMP4 requires the staged input to sniff as video/mp4, the rule

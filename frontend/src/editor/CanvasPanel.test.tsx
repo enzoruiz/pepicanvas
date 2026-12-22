@@ -439,6 +439,46 @@ describe("CanvasPanel", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // US-014 S8, S9: an audio object is a control beside the surface, never
+  // drawn on it, and loading the canvas starts no sound.
+  it("lists an audio object as a control and draws nothing for it", async () => {
+    replies.push(
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 1,
+        objects: [
+          {
+            id: "dddddddddddddddddddddddddddddddd",
+            kind: "audio",
+            content: "reference-1",
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            rotation: 0,
+            z: 1,
+          },
+        ],
+      }),
+    );
+    renderPanel();
+    await ready();
+
+    expect(surface().children).toHaveLength(0);
+    const list = screen.getByRole("list", { name: "Audio" });
+    const player = list.querySelector("audio");
+    expect(player).toHaveAttribute(
+      "src",
+      `/api/tenants/${tenantId}/canvases/${canvasId}/media/references/reference-1/content`,
+    );
+    expect(player).toHaveAttribute("preload", "none");
+    expect(player).not.toHaveAttribute("autoplay");
+    expect(calls).toHaveLength(1);
+  });
+
   // S6: a confirmed text is shown from the canvas read again.
   it("lets the owner add text and shows the reloaded canvas", async () => {
     replies.push(ownCanvas());
@@ -665,6 +705,84 @@ describe("CanvasPanel", () => {
     expect(
       screen.queryByRole("button", { name: "Delete selected object" }),
     ).not.toBeInTheDocument();
+  });
+
+  // US-014 L16: each listed audio offers US-010's delete under its lock; a
+  // confirmed delete reloads the canvas without it. An audio is never
+  // selected, so it offers no transform.
+  it("deletes a listed audio and shows the reloaded canvas", async () => {
+    const audioId = "dddddddddddddddddddddddddddddddd";
+    const withAudio = (revision: number, objects: unknown[]) =>
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision,
+        objects,
+      });
+    replies.push(
+      withAudio(1, [
+        {
+          id: audioId,
+          kind: "audio",
+          content: "reference-1",
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          rotation: 0,
+          z: 1,
+        },
+      ]),
+    );
+    renderPanel();
+    await ready();
+
+    replies.push(
+      json(201, {
+        lock_session_id: "pls-1",
+        heartbeat_interval_ms: 60_000,
+        ttl_ms: 5000,
+      }),
+      json(200, {
+        outcome: "granted",
+        object_id: audioId,
+        holder: { name: "alice@example.com", mine: true },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete Audio 1" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete object",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Transform selected object" }),
+    ).not.toBeInTheDocument();
+
+    replies.push(
+      json(200, { revision: 2, object_id: audioId, z: 0 }),
+      json(200, { outcome: "released" }),
+      { status: 204 },
+      withAudio(2, []),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete permanently" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Audio" })).toBeNull(),
+    );
+    const mutation = calls.find(
+      (call) =>
+        call.path ===
+        `/api/tenants/${tenantId}/canvases/${canvasId}/objects/mutations`,
+    );
+    expect(mutation?.body).toMatchObject({
+      type: "delete_object",
+      lock_session_id: "pls-1",
+      mutation: { object_id: audioId },
+    });
+    expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/canvas" });
   });
 
   it("loads the canvas again when asked to refresh", async () => {

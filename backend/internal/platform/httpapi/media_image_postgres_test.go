@@ -497,11 +497,13 @@ func TestMediaServesOnlyReadyImages(t *testing.T) {
 		notFound(t, "ref-hero")
 	})
 
+	// US-014 S10: a ready audio file is served too.
 	t.Run("audio", func(t *testing.T) {
 		m.faults.set(inspectAs(media.KindAudio, "audio/mpeg"))
 		defer m.faults.reset()
-		strictBody[uploadJSON](t, m.upload(alice.signedIn, alice.path, "op-ready-08", "ref-audio", false, []byte("ID3 audio bytes")), http.StatusCreated)
-		notFound(t, "ref-audio")
+		audio := []byte("ID3 audio bytes")
+		up := strictBody[uploadJSON](t, m.upload(alice.signedIn, alice.path, "op-ready-08", "ref-audio", false, audio), http.StatusCreated)
+		wantContent(t, m.content(alice.signedIn, alice.path, "ref-audio"), "audio/mpeg", up.AssetID, audio)
 	})
 
 	t.Run("stored bytes are not an image", func(t *testing.T) {

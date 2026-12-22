@@ -420,11 +420,12 @@ const (
 // whose references resolve to its ready image and video, two text objects
 // (sizes 48 and 200) and three unsettled outbox events; its image and video
 // were transformed on top of the text with their natural aspect kept, one
-// transform delivered and one pending; tenant t2 has one ready asset, one
-// image object with its reference and one text object (size 12) (US-008,
-// US-009, US-012: CTRL-RESTORE-01 proof), plus a second image object (o3,
-// asset b2 of 20 bytes behind r3) that the test deletes before the backup
-// (US-010). Every
+// transform delivered and one pending; tenant t2 has two ready assets, one
+// image object with its reference, one text object (size 12) and one audio
+// control (o4) at its fixed 1x1 transform with no aspect whose reference r2
+// resolves to its ready MP3 b3 (US-008, US-009, US-012, US-014:
+// CTRL-RESTORE-01 proof), plus a second image object (o3, asset b2 of 20
+// bytes behind r3) that the test deletes before the backup (US-010). Every
 // other table holds one row of the consumer that writes it (operation
 // records, sessions, operators, invitations, access cuts), so the set covers
 // every table.
@@ -437,7 +438,7 @@ INSERT INTO accounts (account_id, email, password_hash, created_at) VALUES
 INSERT INTO tenants (tenant_id, subscription_status, owner_account_id, canvas_id) VALUES
   ('t1', 'active', '`+accountOne+`', 'c1'), ('t2', 'active', '`+accountTwo+`', 'c1');
 INSERT INTO memberships (tenant_id, account_id, role) VALUES ('t1', '`+accountOne+`', 'owner'), ('t2', '`+accountTwo+`', 'owner');
-INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 4, 7), ('t2', 'c1', 1280, 720, 1, 4);
+INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 4, 7), ('t2', 'c1', 1280, 720, 1, 5);
 INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z, text_size, aspect_width, aspect_height) VALUES
   ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1, 48, NULL, NULL),
   ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 400, 225, 12.5, 5, NULL, 1920, 1080),
@@ -445,17 +446,19 @@ INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y
   ('t1', 'c1', 'o4', 'text', 'title', 5, 5, 300, 220, 0, 4, 200, NULL, NULL),
   ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1, NULL, 100, 100),
   ('t2', 'c1', 'o2', 'text', 'note', 0, 120, 80, 20, 0, 2, 12, NULL, NULL),
-  ('t2', 'c1', 'o3', 'image', 'r3', 0, 200, 50, 50, 0, 3, NULL, 50, 50);
+  ('t2', 'c1', 'o3', 'image', 'r3', 0, 200, 50, 50, 0, 3, NULL, 50, 50),
+  ('t2', 'c1', 'o4', 'audio', 'r2', 0, 0, 1, 1, 0, 4, NULL, NULL, NULL);
 INSERT INTO media_usage (tenant_id, canvas_id, used_bytes, reserved_bytes, version) VALUES
-  ('t1', 'c1', 300, 50, 1), ('t2', 'c1', 30, 0, 0);
+  ('t1', 'c1', 300, 50, 1), ('t2', 'c1', 70, 0, 0);
 INSERT INTO media_assets (tenant_id, canvas_id, asset_id, state, kind, declared_bytes, storage_key, reserved_at, state_changed_at) VALUES
   ('t1', 'c1', 'a1', 'ready', 'image', 100, 'media/t1/c1/a1', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
   ('t1', 'c1', 'a2', 'ready', 'video', 200, 'media/t1/c1/a2', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
   ('t1', 'c1', 'a3', 'pending', NULL, 50, 'media/t1/c1/a3', now(), now()),
   ('t1', 'c1', 'a4', 'quarantined', 'image', 70, 'media/t1/c1/a4', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
   ('t2', 'c1', 'b1', 'ready', 'gif', 10, 'media/t2/c1/b1', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
-  ('t2', 'c1', 'b2', 'ready', 'image', 20, 'media/t2/c1/b2', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
-INSERT INTO media_references (tenant_id, canvas_id, reference_id, asset_id) VALUES ('t1', 'c1', 'r1', 'a1'), ('t1', 'c1', 'r2', 'a2'), ('t2', 'c1', 'r1', 'b1'), ('t2', 'c1', 'r3', 'b2');
+  ('t2', 'c1', 'b2', 'ready', 'image', 20, 'media/t2/c1/b2', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
+  ('t2', 'c1', 'b3', 'ready', 'audio', 40, 'media/t2/c1/b3', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
+INSERT INTO media_references (tenant_id, canvas_id, reference_id, asset_id) VALUES ('t1', 'c1', 'r1', 'a1'), ('t1', 'c1', 'r2', 'a2'), ('t2', 'c1', 'r1', 'b1'), ('t2', 'c1', 'r2', 'b3'), ('t2', 'c1', 'r3', 'b2');
 INSERT INTO canvas_outbox (tenant_id, canvas_id, revision, operation_id, kind, mutation, object_id, z, created_at, next_attempt_at, settled_at, outcome) VALUES
   ('t1', 'c1', 1, 'op-t1-1', 'create_object', '{}', 'o1', 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered'),
   ('t1', 'c1', 2, 'op-t1-2', 'create_object', '{}', 'o2', 2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
@@ -510,9 +513,12 @@ func seedObjects(t *testing.T) []seededObject {
 			ready: ready, data: data,
 		}
 	}
+	// The audio bytes start as an MP3 does, so they would serve as one.
+	mp3 := object("t2", "b3", 40, true)
+	copy(mp3.data, "ID3\x04\x00\x00\x00\x00\x00\x00")
 	return []seededObject{
 		object("t1", "a1", 100, true), object("t1", "a2", 200, true), object("t1", "a3", 50, false),
-		object("t1", "a4", 70, false), object("t2", "b1", 10, true),
+		object("t1", "a4", 70, false), object("t2", "b1", 10, true), mp3,
 		// b2's object is deleted before the backup (US-010): its asset is
 		// released, so the set holds neither its row as ready nor its bytes.
 		object("t2", "b2", 20, false),
@@ -523,13 +529,20 @@ func seedObjects(t *testing.T) []seededObject {
 const textObjectsQuery = `SELECT tenant_id || '/' || object_id || '=' || content || ':' || text_size::text
 FROM canvas_objects WHERE kind = 'text' ORDER BY 1`
 
-// videoObjectsQuery resolves every video object's reference to its ready
-// asset, as GetReadyReference does when the canvas serves it.
-const videoObjectsQuery = `SELECT o.tenant_id || '/' || o.object_id || '=' || r.reference_id || '>' || a.asset_id || ':' || a.kind || ':' || a.storage_key
+// mediaObjectsQuery resolves every object of a media kind to the ready asset
+// its reference names, as GetReadyReference does when the canvas serves it.
+const mediaObjectsQuery = `SELECT o.tenant_id || '/' || o.object_id || '=' || r.reference_id || '>' || a.asset_id || ':' || a.kind || ':' || a.storage_key
 FROM canvas_objects o
 JOIN media_references r ON r.tenant_id = o.tenant_id AND r.canvas_id = o.canvas_id AND r.reference_id = o.content
 JOIN media_assets a ON a.tenant_id = r.tenant_id AND a.canvas_id = r.canvas_id AND a.asset_id = r.asset_id AND a.state = 'ready'
-WHERE o.kind = 'video' ORDER BY 1`
+WHERE o.kind = $1 ORDER BY 1`
+
+// videoObjectsQuery and audioObjectsQuery resolve the video objects and the
+// audio controls.
+var (
+	videoObjectsQuery = strings.Replace(mediaObjectsQuery, "$1", "'video'", 1)
+	audioObjectsQuery = strings.Replace(mediaObjectsQuery, "$1", "'audio'", 1)
+)
 
 // placedObjectsQuery lists every image and video object with its place,
 // rotation, order and kept aspect, and every canvas with its revision and
@@ -679,7 +692,7 @@ func copyTree(t *testing.T, from, to string) {
 }
 
 var (
-	createLine  = regexp.MustCompile(`^backup (\S+) committed: 3 assets, 310 bytes, snapshot (\S+)\n$`)
+	createLine  = regexp.MustCompile(`^backup (\S+) committed: 4 assets, 350 bytes, snapshot (\S+)\n$`)
 	restoreLine = regexp.MustCompile(`^restore (\S+): (PASS|INCONCLUSIVE) rpo=([0-9]+)s rto=([0-9]+)s evidence (\S+)\n`)
 )
 
@@ -872,7 +885,7 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		report := readReport(t, out.runDir)
 		if report.Result != backup.ResultPass || report.SetID != setID || !report.SnapshotAt.Equal(snapshotAt) ||
 			report.RPOSeconds != out.rpo || report.RTOSeconds != out.rto || report.RPOSeconds < 0 ||
-			report.Assets != 3 || report.AssetBytes != 310 || report.PendingOutbox != 5 ||
+			report.Assets != 4 || report.AssetBytes != 350 || report.PendingOutbox != 5 ||
 			report.Reconciliation.Purged != 2 || report.Reconciliation.OrphansDeleted != 0 || !report.Reconciliation.Complete ||
 			report.MaxRPOSeconds != 24*60*60 || report.MaxRTOSeconds != 4*60*60 {
 			t.Fatalf("report = %+v", report)
@@ -900,7 +913,7 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		}) {
 			t.Fatalf("unsettled outbox rows = %v; want op-t1-2, op-t1-3, the transform op-t1-4 and both records of the delete still retryable", pending)
 		}
-		if states := queryStrings(t, target, "SELECT asset_id || '=' || state FROM media_assets ORDER BY 1"); !slices.Equal(states, []string{"a1=ready", "a2=ready", "a3=pending", "b1=ready"}) {
+		if states := queryStrings(t, target, "SELECT asset_id || '=' || state FROM media_assets ORDER BY 1"); !slices.Equal(states, []string{"a1=ready", "a2=ready", "a3=pending", "b1=ready", "b3=ready"}) {
 			t.Fatalf("restored asset states = %v", states)
 		}
 		if len(report.Checks) == 0 {
@@ -923,7 +936,7 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		// takes the deleted o3 out of the list.
 		if placed := queryStrings(t, target, placedObjectsQuery); !slices.Equal(placed, []string{
 			"t1 revision 4 next_z 7", "t1/o2=10,10 400x225@12.5 z5 aspect 1920x1080", "t1/o3=300,300 304x540@270 z6 aspect 1080x1920",
-			"t2 revision 2 next_z 4", "t2/o1=0,0 100x100@0 z1 aspect 100x100",
+			"t2 revision 2 next_z 5", "t2/o1=0,0 100x100@0 z1 aspect 100x100",
 		}) {
 			t.Fatalf("restored placed objects = %v", placed)
 		}
@@ -933,14 +946,23 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		if videos := queryStrings(t, target, videoObjectsQuery); !slices.Equal(videos, []string{"t1/o3=r2>a2:video:media/t1/c1/a2"}) {
 			t.Fatalf("restored video objects = %v; want t1/o3 resolving to the ready video a2", videos)
 		}
+		// US-014 (#26): an audio control keeps its fixed 1x1 transform and no
+		// aspect, and its reference still resolves to its ready audio asset,
+		// whose bytes and owner the object loop below checks.
+		if audios := queryStrings(t, target, audioObjectsQuery); !slices.Equal(audios, []string{"t2/o4=r2>b3:audio:media/t2/c1/b3"}) {
+			t.Fatalf("restored audio controls = %v; want t2/o4 resolving to the ready audio b3", audios)
+		}
+		if controls := queryStrings(t, target, "SELECT tenant_id || '/' || object_id || '@' || x || ',' || y || ':' || width || 'x' || height || ' aspect ' || coalesce(aspect_width::text, 'none') FROM canvas_objects WHERE kind = 'audio' ORDER BY 1"); !slices.Equal(controls, []string{"t2/o4@0,0:1x1 aspect none"}) {
+			t.Fatalf("restored audio control transforms = %v", controls)
+		}
 		// US-010 (#23): the deleted object, its reference and its released
 		// asset do not come back; the freed bytes stay free, and the delete's
 		// operation is retained, so a retry still replays its result.
 		for query, want := range map[string][]string{
-			"SELECT object_id FROM canvas_objects WHERE tenant_id = 't2' ORDER BY 1":                                           {"o1", "o2"},
-			"SELECT reference_id FROM media_references WHERE tenant_id = 't2' ORDER BY 1":                                      {"r1"},
-			"SELECT asset_id FROM media_assets WHERE tenant_id = 't2' ORDER BY 1":                                              {"b1"},
-			"SELECT used_bytes::text || '/' || version::text FROM media_usage WHERE tenant_id = 't2'":                          {"10/1"},
+			"SELECT object_id FROM canvas_objects WHERE tenant_id = 't2' ORDER BY 1":                                           {"o1", "o2", "o4"},
+			"SELECT reference_id FROM media_references WHERE tenant_id = 't2' ORDER BY 1":                                      {"r1", "r2"},
+			"SELECT asset_id FROM media_assets WHERE tenant_id = 't2' ORDER BY 1":                                              {"b1", "b3"},
+			"SELECT used_bytes::text || '/' || version::text FROM media_usage WHERE tenant_id = 't2'":                          {"50/1"},
 			"SELECT revision::text || ':' || object_id FROM canvas_operations WHERE operation_id = 'op-t2-delete'":             {"2:o3"},
 			"SELECT kind FROM canvas_outbox WHERE operation_id = 'op-t2-delete' AND correlation_id = 'corr-delete' ORDER BY 1": {"delete_object", "media_usage"},
 		} {

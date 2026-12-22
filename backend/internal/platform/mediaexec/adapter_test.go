@@ -312,9 +312,8 @@ func TestInspectOrchestratesApprovedKindsAndCompleteDecode(t *testing.T) {
 		{name: "image", metadata: imageProbe(), want: media.Inspection{Kind: media.KindImage, MediaType: "image/png", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}}, wantCalls: 2},
 		{name: "JPEG", metadata: `{"format":{"format_name":"jpeg_pipe"},"streams":[{"codec_type":"video","codec_name":"mjpeg","width":10,"height":20}]}`, want: media.Inspection{Kind: media.KindImage, MediaType: "image/jpeg", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}}, wantCalls: 2},
 		{name: "WebP", metadata: `{"format":{"format_name":"webp_pipe"},"streams":[{"codec_type":"video","codec_name":"webp","width":10,"height":20}]}`, want: media.Inspection{Kind: media.KindImage, MediaType: "image/webp", InputBytes: 1, StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}}, wantCalls: 2},
-		{name: "audio", metadata: audioProbe(), want: media.Inspection{Kind: media.KindAudio, MediaType: "audio/mpeg", InputBytes: 1, StreamCount: 1, Duration: time.Second}, wantCalls: 2},
+		{name: "audio", metadata: audioProbe(), frames: mp3Frames(48000), input: mp3Head, want: media.Inspection{Kind: media.KindAudio, MediaType: "audio/mpeg", InputBytes: int64(len(mp3Head)), StreamCount: 1, Duration: time.Second}, wantCalls: 3},
 		{name: "video", metadata: videoProbeJSON(), frames: `{"frames":[{"width":10,"height":20,"side_data_list":[{}]},{"width":10,"height":20}]}`, input: mp4Header("mp42"), want: media.Inspection{Kind: media.KindVideo, MediaType: "video/mp4", InputBytes: int64(len(mp4Header("mp42"))), StreamCount: 1, Dimensions: media.Dimensions{Width: 10, Height: 20}, Duration: time.Second}, wantCalls: 3},
-		{name: "M4A audio needs no MP4 signature", metadata: m4aProbe(), want: media.Inspection{Kind: media.KindAudio, MediaType: "audio/mp4", InputBytes: 1, StreamCount: 1, Duration: time.Second}, wantCalls: 2},
 		{name: "GIF all frames", metadata: gifProbe(), frames: `{"frames":[{"width":10,"height":20},{"width":10,"height":20}]}`, input: validGIF, want: media.Inspection{Kind: media.KindGIF, MediaType: "image/gif", InputBytes: int64(len(validGIF)), StreamCount: 1, Duration: time.Second, GIFFrameCount: 2, GIFFrameDimensions: []media.Dimensions{{Width: 10, Height: 20}, {Width: 10, Height: 20}}}, wantCalls: 3},
 	}
 
@@ -607,15 +606,11 @@ func imageProbe() string {
 }
 
 func audioProbe() string {
-	return `{"format":{"format_name":"mp3","duration":"1"},"streams":[{"codec_type":"audio","codec_name":"mp3","duration":"1"}]}`
+	return mp3Probe("1")
 }
 
 func videoProbeJSON() string {
 	return `{"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"1"},"streams":[{"codec_type":"video","codec_name":"h264","width":10,"height":20,"duration":"1","nb_frames":"2"}]}`
-}
-
-func m4aProbe() string {
-	return `{"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"1"},"streams":[{"codec_type":"audio","codec_name":"aac","duration":"1"}]}`
 }
 
 // mp4Header is an ISO file type box with one major and one compatible brand.

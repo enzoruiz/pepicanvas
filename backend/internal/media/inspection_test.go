@@ -20,14 +20,14 @@ func TestDefaultLimitsMatchApprovedMVPMatrix(t *testing.T) {
 	if limits.MaxImageWidth != 4096 || limits.MaxImageHeight != 4096 {
 		t.Fatalf("image/GIF dimension limits = %dx%d, want 4096x4096", limits.MaxImageWidth, limits.MaxImageHeight)
 	}
-	if limits.MaxAudioBytes != 50*mebibyte || limits.MaxVideoBytes != 100_000_000 {
-		t.Fatalf("audio/video byte limits = %d/%d, want %d/100000000", limits.MaxAudioBytes, limits.MaxVideoBytes, 50*mebibyte)
+	if limits.MaxAudioBytes != 15_000_000 || limits.MaxVideoBytes != 100_000_000 {
+		t.Fatalf("audio/video byte limits = %d/%d, want 15000000/100000000", limits.MaxAudioBytes, limits.MaxVideoBytes)
 	}
 	if limits.MaxVideoLongSide != 1920 || limits.MaxVideoShortSide != 1080 || limits.MaxVideoPixels != 2_073_600 {
 		t.Fatalf("video frame limits = %d long/%d short/%d pixels, want 1920/1080/2073600", limits.MaxVideoLongSide, limits.MaxVideoShortSide, limits.MaxVideoPixels)
 	}
-	if limits.MaxGIFDuration != 120*time.Second || limits.MaxAudioDuration != 600*time.Second || limits.MaxVideoDuration != 60*time.Second {
-		t.Fatalf("duration limits = %s/%s/%s, want 2m/10m/1m", limits.MaxGIFDuration, limits.MaxAudioDuration, limits.MaxVideoDuration)
+	if limits.MaxGIFDuration != 120*time.Second || limits.MaxAudioDuration != 60*time.Second || limits.MaxVideoDuration != 60*time.Second {
+		t.Fatalf("duration limits = %s/%s/%s, want 2m/1m/1m", limits.MaxGIFDuration, limits.MaxAudioDuration, limits.MaxVideoDuration)
 	}
 	if limits.MaxGIFFrames != 3600 || limits.MaxStreams != 8 {
 		t.Fatalf("count limits = %d frames/%d streams, want 3600/8", limits.MaxGIFFrames, limits.MaxStreams)

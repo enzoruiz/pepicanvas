@@ -9,6 +9,8 @@ import { type CSSProperties, useState } from "react";
 // the area stay in the DOM and are clipped. An image object is an <img>, so
 // a GIF animates natively (US-011); a video object is a muted, paused
 // <video> showing its first frame (US-012), whose playback is never stored.
+// An audio object is a control of the editor with no visual element here,
+// so neither the editor's surface nor the OBS overlay draws it (US-014).
 // Media URLs come from the host, which knows how its canvas serves media.
 
 export interface CanvasObject {
@@ -144,7 +146,9 @@ export function CanvasSurface({
   selectedId,
 }: CanvasSurfaceProps) {
   // A stable sort keeps the stored order among objects with the same z.
-  const stacked = [...objects].sort((a, b) => a.z - b.z);
+  const stacked = objects
+    .filter((object) => object.kind !== "audio")
+    .sort((a, b) => a.z - b.z);
   return (
     <div
       data-canvas-surface=""
