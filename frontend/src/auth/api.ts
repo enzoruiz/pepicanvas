@@ -223,15 +223,31 @@ const knownRejections = new Set<MediaRejection>([
   "resources_exceeded",
 ]);
 
-// The image (US-011) and video (US-012) types an upload may declare; any
-// other file is sent undeclared and the server inspects its content alone.
+// The image (US-011), video (US-012) and audio (US-014) types an upload may
+// declare; any other file is sent undeclared and the server inspects its
+// content alone.
 const declaredMediaTypes = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
   "image/gif",
   "video/mp4",
+  "audio/mpeg",
+  "audio/wav",
 ]);
+
+// Older names browsers give the approved audio formats, declared under the
+// type the server accepts.
+const mediaTypeAliases: Record<string, string> = {
+  "audio/x-wav": "audio/wav",
+  "audio/wave": "audio/wav",
+  "audio/vnd.wave": "audio/wav",
+  "audio/mp3": "audio/mpeg",
+};
+
+// A kind the server inspects by declared type: a file of another declared
+// type of it is refused before it is sent.
+const declaredKinds = ["image/", "video/", "audio/"];
 
 // A raw answer: the body of a success, or the untrusted error code and
 // reason of a failure. A network failure has neither.
@@ -957,19 +973,20 @@ export function mediaContentUrl(
 
 // The file travels as the raw request body; the browser sets its exact
 // Content-Length, which the server reserves as the declared size. A
-// supported image or MP4 video declares its type, which the server checks
-// against the inspected content; another image (SVG) or video (WebM) type
-// is refused here with the reason the server would give, and the server
-// stays the authority.
+// supported image, MP4 video, or MP3 or WAV audio declares its type, which
+// the server checks against the inspected content; another image (SVG),
+// video (WebM) or audio (FLAC) type is refused here with the reason the
+// server would give, and the server stays the authority.
 export async function uploadMedia(
   csrfToken: string,
   tenantId: string,
   canvasId: string,
   upload: MediaUpload,
 ): Promise<MediaResult<UploadedMedia>> {
-  const type = upload.file.type.toLowerCase();
+  const given = upload.file.type.toLowerCase();
+  const type = mediaTypeAliases[given] ?? given;
   const declared = declaredMediaTypes.has(type);
-  if (!declared && (type.startsWith("image/") || type.startsWith("video/"))) {
+  if (!declared && declaredKinds.some((kind) => type.startsWith(kind))) {
     return { ok: false, error: "media_rejected", reason: "unsupported_kind" };
   }
   const query = new URLSearchParams({

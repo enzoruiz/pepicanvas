@@ -10,6 +10,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { AudioControls } from "./AudioControls";
 import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: the panel shows only the signed-in account's canvas.
@@ -201,6 +202,16 @@ export function CanvasPanel({
               onSelect={setSelectedId}
             />
           </div>
+          <AudioControls
+            objects={state.canvas.objects}
+            mediaSource={(content) =>
+              mediaContentUrl(
+                state.canvas.tenantId,
+                state.canvas.canvasId,
+                content,
+              )
+            }
+          />
           <LockOwners
             tenantId={state.canvas.tenantId}
             canvasId={state.canvas.canvasId}

@@ -429,6 +429,41 @@ describe("CanvasSurface", () => {
     expect(container.innerHTML).not.toContain("reference-3");
   });
 
+  // US-014 S8: an audio control has no visual element on the surface the
+  // editor and the OBS overlay share.
+  it("draws no element for an audio object", () => {
+    const mediaSource = vi.fn(() => "/media/x");
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        mediaSource={mediaSource}
+        onSelect={vi.fn()}
+        objects={[
+          object({ id: "a", kind: "audio", content: "reference-2", z: 2 }),
+          object({ id: "t", content: "Hello", z: 1 }),
+          object({
+            id: "b",
+            kind: "audio",
+            content: "reference-3",
+            width: 1,
+            height: 1,
+            z: 3,
+          }),
+        ]}
+      />,
+    );
+
+    const boxes = objectsOf(container);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toHaveTextContent("Hello");
+    expect(surfaceOf(container).children).toHaveLength(1);
+    expect(container.querySelector("audio")).toBeNull();
+    expect(container.querySelector("[data-kind=audio]")).toBeNull();
+    expect(container.innerHTML).not.toContain("reference-2");
+    expect(mediaSource).not.toHaveBeenCalled();
+  });
+
   it("asks the resolver only for image and video objects", () => {
     const mediaSource = vi.fn(() => "/media/x");
     const { container } = render(

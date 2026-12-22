@@ -439,6 +439,46 @@ describe("CanvasPanel", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // US-014 S8, S9: an audio object is a control beside the surface, never
+  // drawn on it, and loading the canvas starts no sound.
+  it("lists an audio object as a control and draws nothing for it", async () => {
+    replies.push(
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 1,
+        objects: [
+          {
+            id: "dddddddddddddddddddddddddddddddd",
+            kind: "audio",
+            content: "reference-1",
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            rotation: 0,
+            z: 1,
+          },
+        ],
+      }),
+    );
+    renderPanel();
+    await ready();
+
+    expect(surface().children).toHaveLength(0);
+    const list = screen.getByRole("list", { name: "Audio" });
+    const player = list.querySelector("audio");
+    expect(player).toHaveAttribute(
+      "src",
+      `/api/tenants/${tenantId}/canvases/${canvasId}/media/references/reference-1/content`,
+    );
+    expect(player).toHaveAttribute("preload", "none");
+    expect(player).not.toHaveAttribute("autoplay");
+    expect(calls).toHaveLength(1);
+  });
+
   // S6: a confirmed text is shown from the canvas read again.
   it("lets the owner add text and shows the reloaded canvas", async () => {
     replies.push(ownCanvas());

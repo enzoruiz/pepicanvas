@@ -33,7 +33,7 @@ const uploadMessages: Partial<Record<MediaError, string>> = {
 // Each names the rule the file broke (US-011 S6).
 const rejectionMessages: Partial<Record<MediaRejection, string>> = {
   unsupported_kind:
-    "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
+    "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an MP3 or WAV audio file.",
   invalid_metadata:
     "The file's type or dimensions could not be established from its content.",
   input_too_large: "This file is larger than the allowed size.",
@@ -65,6 +65,17 @@ const videoRejectionMessages: Partial<Record<MediaRejection, string>> = {
     "The video must be at most 1920×1080 pixels, in either orientation.",
   stream_count_exceeded:
     "The video may have one H.264 video stream and at most one AAC audio stream.",
+};
+
+// The audio limits (US-014), named only for a file that declares an audio
+// type.
+const audioRejectionMessages: Partial<Record<MediaRejection, string>> = {
+  unsupported_kind: "Only MP3 and WAV audio is supported.",
+  invalid_metadata:
+    "The audio's format or duration could not be established from its content.",
+  input_too_large: "The audio is larger than 15 000 000 bytes.",
+  duration_exceeded: "The audio is longer than 60 seconds.",
+  stream_count_exceeded: "The audio may have only one audio stream.",
 };
 
 // Answers after which the same operation may still be pending or was never
@@ -110,7 +121,9 @@ function uploadMessage(
       ? imageRejectionMessages
       : type.startsWith("video/")
         ? videoRejectionMessages
-        : {};
+        : type.startsWith("audio/")
+          ? audioRejectionMessages
+          : {};
     return limits[reason] ?? rejectionMessages[reason] ?? rejectedMessage;
   }
   return uploadMessages[error] ?? uploadFailedMessage;

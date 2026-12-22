@@ -491,6 +491,44 @@ describe("ModeratedCanvases", () => {
       `${canvasPath(first)}/media/references/reference-1/content`,
     );
   });
+  // US-014 S8: a moderator gets the audio controls of a moderated canvas,
+  // never drawn on its surface.
+  it("lists the audio controls of a moderated canvas", async () => {
+    replies.push(
+      memberships(first),
+      json(200, {
+        canvas_id: first.canvas,
+        width: 1280,
+        height: 720,
+        revision: 1,
+        objects: [
+          {
+            id: "obj-1",
+            kind: "audio",
+            content: "reference-1",
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            rotation: 0,
+            z: 1,
+          },
+        ],
+      }),
+    );
+    render(<ModeratedCanvases />);
+
+    await screen.findByText("1280 × 720");
+    expect(
+      document.querySelector("[data-canvas-surface]")?.children,
+    ).toHaveLength(0);
+    expect(
+      screen.getByRole("list", { name: "Audio" }).querySelector("audio"),
+    ).toHaveAttribute(
+      "src",
+      `${canvasPath(first)}/media/references/reference-1/content`,
+    );
+  });
 });
 
 // deferNextFetch makes the next request wait until the test answers it,

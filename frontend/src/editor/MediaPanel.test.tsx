@@ -220,7 +220,7 @@ describe("MediaPanel", () => {
       "media_rejected",
       422,
       "unsupported_kind",
-      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
+      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an MP3 or WAV audio file.",
     ],
     [
       "media_rejected",
@@ -363,13 +363,13 @@ describe("MediaPanel", () => {
     ["input_too_large", "This file is larger than the allowed size."],
     ["dimensions_exceeded", "This file's dimensions are larger than allowed."],
   ])(
-    "keeps the general %s message for a file that is not an image",
+    "keeps the general %s message for a file that declares no type",
     async (reason, message) => {
       replies.push(json(200, usage(0)));
       renderPanel();
       await ready();
 
-      choose("song.mp3", "12345", "audio/mpeg");
+      choose("data.bin", "12345", "");
       replies.push(json(422, { error: "media_rejected", reason }));
       upload();
 
@@ -420,6 +420,62 @@ describe("MediaPanel", () => {
       expect(calls).toHaveLength(2);
     },
   );
+
+  // US-014: an audio file names the audio limits.
+  const audioMessages: [string, string][] = [
+    ["unsupported_kind", "Only MP3 and WAV audio is supported."],
+    [
+      "invalid_metadata",
+      "The audio's format or duration could not be established from its content.",
+    ],
+    ["input_too_large", "The audio is larger than 15 000 000 bytes."],
+    ["duration_exceeded", "The audio is longer than 60 seconds."],
+    ["stream_count_exceeded", "The audio may have only one audio stream."],
+    ["type_mismatch", "The file content does not match its type."],
+    ["decode_failed", "The file could not be decoded completely."],
+    [
+      "resources_exceeded",
+      "The file needs more resources to check than allowed.",
+    ],
+  ];
+  it.each(
+    audioMessages.flatMap(([reason, message]) => [
+      ["song.mp3", "audio/mpeg", reason, message],
+      ["song.wav", "audio/wav", reason, message],
+    ]),
+  )(
+    "names the audio limits on %s (%s) for %s",
+    async (name, type, reason, message) => {
+      replies.push(json(200, usage(0)));
+      renderPanel();
+      await ready();
+
+      choose(name, "12345", type);
+      replies.push(json(422, { error: "media_rejected", reason }));
+      upload();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(calls[1].headers["Content-Type"]).toBe(type);
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it("rejects a FLAC file without sending it", async () => {
+    replies.push(json(200, usage(0)));
+    const onUploaded = vi.fn();
+    renderPanel(onUploaded);
+    await ready();
+
+    choose("song.flac", "12345", "audio/flac");
+    upload();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only MP3 and WAV audio is supported.",
+    );
+    await settled();
+    expect(calls).toHaveLength(1);
+    expect(onUploaded).not.toHaveBeenCalled();
+  });
 
   it("rejects a WebM video without sending it", async () => {
     replies.push(json(200, usage(0)));
@@ -490,7 +546,7 @@ describe("MediaPanel", () => {
     upload();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an audio file.",
+      "SVG and this format are not supported. Upload a PNG, JPEG, WebP, or GIF image, an MP4 video, or an MP3 or WAV audio file.",
     );
     await settled();
     expect(calls).toHaveLength(1);

@@ -11,6 +11,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { AudioControls } from "./AudioControls";
 import { TextPanel } from "./TextPanel";
 
 // Safe, fixed messages: no server text, tenant, or canvas ID is shown.
@@ -212,6 +213,16 @@ export function ModeratedCanvases({
                       }
                     />
                   </div>
+                  <AudioControls
+                    objects={canvas.value.objects}
+                    mediaSource={(content) =>
+                      mediaContentUrl(
+                        membership.tenantId,
+                        membership.canvasId,
+                        content,
+                      )
+                    }
+                  />
                   <LockOwners
                     tenantId={canvas.value.tenantId}
                     canvasId={canvas.value.canvasId}
