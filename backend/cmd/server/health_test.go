@@ -122,6 +122,8 @@ func TestReadinessStaysNegativeWhileStartingWithoutPostgres(t *testing.T) {
 		{http.MethodGet, "/livez", "", http.StatusOK, `{"status":"alive"}` + "\n"},
 		{http.MethodGet, "/readyz", "", http.StatusServiceUnavailable, `{"status":"starting"}` + "\n"},
 		{http.MethodPost, "/api/accounts", `{"operation_id":"op-starting-acct-01","email":"alice@example.com","password":"correct horse battery"}`, http.StatusServiceUnavailable, `{"error":"unavailable"}` + "\n"},
+		// US-009 S18: a transform is refused before the domain while starting.
+		{http.MethodPost, "/api/tenants/tenant-a/canvases/main/objects/mutations", `{"operation_id":"op-starting-tf-01","type":"set_transform","mutation":{"object_id":"obj-1","x":0,"y":0,"width":1,"height":1,"rotation":0}}`, http.StatusServiceUnavailable, `{"error":"unavailable"}` + "\n"},
 	} {
 		code, body := answer(t, server, c.method, c.path, c.body)
 		if code != c.code || body != c.want {
