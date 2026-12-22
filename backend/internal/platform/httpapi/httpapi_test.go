@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,8 +107,23 @@ func (c *canvases) Apply(_ context.Context, key canvas.Key, operation canvas.Ope
 			z = max(z, o.Z+1)
 		}
 		id := fmt.Sprintf("obj-fake-%d", c.created)
-		current.Objects = append(current.Objects, canvas.Object{ID: id, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Z: z})
+		current.Objects = append(current.Objects, canvas.Object{ID: id, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Aspect: m.ObjectAspect(), Z: z})
 		result.ObjectID, result.Z = id, z
+	case canvas.SetTransform:
+		i := slices.IndexFunc(current.Objects, func(o canvas.Object) bool { return o.ID == m.ObjectID })
+		if i < 0 {
+			return canvas.Result{}, canvas.ErrNotFound
+		}
+		if err := canvas.KeepsAspect(current.Objects[i].Aspect, m.Transform); err != nil {
+			return canvas.Result{}, err
+		}
+		z := int64(1)
+		for _, o := range current.Objects {
+			z = max(z, o.Z+1)
+		}
+		current.Objects[i].Transform, current.Objects[i].Z = m.Transform, z
+		slices.SortFunc(current.Objects, func(a, b canvas.Object) int { return cmp.Compare(a.Z, b.Z) })
+		result.ObjectID, result.Z = m.ObjectID, z
 	case canvas.SetText:
 		i := slices.IndexFunc(current.Objects, func(o canvas.Object) bool { return o.ID == m.ObjectID })
 		if i < 0 {

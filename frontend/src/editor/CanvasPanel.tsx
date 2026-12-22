@@ -11,6 +11,7 @@ import {
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
 import { TextPanel } from "./TextPanel";
+import { TransformPanel } from "./TransformPanel";
 
 // Safe, fixed messages: the panel shows only the signed-in account's canvas.
 const inactiveMessage =
@@ -84,7 +85,8 @@ export function CanvasPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | undefined>();
-  // Bumped after a confirmed text mutation, so the canvas is read again.
+  // Bumped after a confirmed text or transform mutation, so the canvas is
+  // read again.
   const [reloads, setReloads] = useState(0);
   // A resize keeps its operation ID until it gets a definitive answer, so a
   // retry after a network failure is replayed instead of repeated.
@@ -206,6 +208,12 @@ export function CanvasPanel({
             canvasId={state.canvas.canvasId}
           />
           <TextPanel
+            session={session}
+            canvas={state.canvas}
+            selectedId={selectedId}
+            onChanged={() => setReloads((count) => count + 1)}
+          />
+          <TransformPanel
             session={session}
             canvas={state.canvas}
             selectedId={selectedId}

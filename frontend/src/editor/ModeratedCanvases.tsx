@@ -12,6 +12,7 @@ import {
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
 import { TextPanel } from "./TextPanel";
+import { TransformPanel } from "./TransformPanel";
 
 // Safe, fixed messages: no server text, tenant, or canvas ID is shown.
 const listUnavailableMessage =
@@ -217,12 +218,20 @@ export function ModeratedCanvases({
                     canvasId={canvas.value.canvasId}
                   />
                   {session && (
-                    <TextPanel
-                      session={session}
-                      canvas={canvas.value}
-                      selectedId={selectedId}
-                      onChanged={() => void refresh(entry)}
-                    />
+                    <>
+                      <TextPanel
+                        session={session}
+                        canvas={canvas.value}
+                        selectedId={selectedId}
+                        onChanged={() => void refresh(entry)}
+                      />
+                      <TransformPanel
+                        session={session}
+                        canvas={canvas.value}
+                        selectedId={selectedId}
+                        onChanged={() => void refresh(entry)}
+                      />
+                    </>
                   )}
                 </>
               ) : (

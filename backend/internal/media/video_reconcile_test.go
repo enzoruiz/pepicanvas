@@ -81,6 +81,7 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 	ctx := context.Background()
 	video := func(_ context.Context, data []byte) (media.Inspection, error) { return videoOf(data, 1080, 1920), nil }
 	placed := canvas.Transform{X: 656, Width: 608, Height: 1080}
+	natural := canvas.Aspect{Width: 1080, Height: 1920}
 
 	for _, tc := range []struct {
 		name          string
@@ -127,7 +128,7 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Run before the TTL: %v", err)
 			}
-			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Z: 1}
+			object := canvas.Object{ID: reserved.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Aspect: natural, Z: 1}
 			confirmed := media.UploadResult{AssetID: reserved.AssetID, ObjectID: reserved.AssetID, Kind: media.KindVideo, Usage: media.Usage{QuotaBytes: media.QuotaBytes, UsedBytes: 5}}
 			switch {
 			case tc.committed:
@@ -209,7 +210,7 @@ func TestReconcilerConvergesAfterEveryVideoUploadInterruption(t *testing.T) {
 			if again.AssetID == reserved.AssetID || again.ObjectID != again.AssetID || again.Kind != media.KindVideo {
 				t.Fatalf("retry after the cleanup = %+v, want a new video asset and object", again)
 			}
-			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Z: 1})
+			f.wantCanvas(t, 1, canvas.Object{ID: again.AssetID, Kind: canvas.KindVideo, Content: "ref-1", Transform: placed, Aspect: natural, Z: 1})
 			f.wantServed(t, again.AssetID, "hello")
 			f.wantUsage(t, 5, 0)
 			if f.storage.objectCount() != 1 {

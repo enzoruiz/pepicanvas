@@ -518,8 +518,9 @@ func lockCanvasArea(ctx context.Context, q *db.Queries, key media.CanvasKey) (ca
 // createMediaObject inserts the object of an object-creating completion, an
 // image object for an image or a GIF and a video object for a video: its ID
 // is the asset ID and its content the reference, fitted into the locked
-// canvas area with its aspect preserved and placed on top, with the
-// create_object outbox record under the media operation, as CanvasStore.Apply
+// canvas area with its aspect preserved, keeping its decoded size as the
+// aspect of every later resize, and placed on top, with the create_object
+// outbox record under the media operation, as CanvasStore.Apply
 // writes for a canvas.CreateObject. Video playback is not stored.
 func createMediaObject(ctx context.Context, q *db.Queries, key media.CanvasKey, operation media.Operation, c media.Complete, area canvas.Dimensions, now time.Time) error {
 	canvasKey := canvas.Key{TenantID: key.TenantID, CanvasID: key.CanvasID}
@@ -528,7 +529,12 @@ func createMediaObject(ctx context.Context, q *db.Queries, key media.CanvasKey, 
 	if c.Kind == media.KindVideo {
 		objectKind = canvas.KindVideo
 	}
-	mutation := canvas.CreateObject{Kind: objectKind, Content: c.ReferenceID, Transform: canvas.Fit(area, c.ObjectWidth, c.ObjectHeight)}
+	// The object keeps the aspect of its decoded media (US-009).
+	mutation := canvas.CreateObject{
+		Kind: objectKind, Content: c.ReferenceID,
+		Transform: canvas.Fit(area, c.ObjectWidth, c.ObjectHeight),
+		Aspect:    canvas.Aspect{Width: c.ObjectWidth, Height: c.ObjectHeight},
+	}
 	if err := canvas.Validate(canvasKey, canvasOperation, mutation); err != nil {
 		return err
 	}
