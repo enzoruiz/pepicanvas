@@ -60,7 +60,7 @@ func TestHubSinkAcceptsEveryValidMutationAtTheCanvasLimits(t *testing.T) {
 		"delete_object":      canvas.DeleteObject{ObjectID: longID},
 	}
 	for name, content := range contents {
-		mutations["create_object "+name] = canvas.CreateObject{Kind: canvas.KindText, Content: content, Transform: edge}
+		mutations["create_object "+name] = canvas.CreateObject{Kind: canvas.KindVideo, Content: content, Transform: edge}
 		mutations["set_content "+name] = canvas.SetContent{ObjectID: longID, Content: content}
 	}
 	hub := newHub(t, realtime.Config{Authorize: allowAll})

@@ -4,7 +4,8 @@
 // their acceptance and the moderated-canvas list (US-005), the owner's
 // moderator list and revocation (US-006), the owner-only canvas resize
 // (US-007), the canvas storage quota with its media uploads and references
-// (US-016), and the temporary object locks (US-020). Every response is
+// (US-016), the temporary object locks (US-020), and the object mutations
+// with text objects (US-008). Every response is
 // private and correlated, and every route is guarded by the ingress (TE-014):
 // unsafe methods need the exact Origin, session mutations need the session's
 // CSRF token before the session is read, and the abuse limits answer 429
@@ -196,6 +197,7 @@ func New(config Config) (http.Handler, error) {
 	mux.Handle("DELETE /api/session", in.Route(ingress.Session, http.HandlerFunc(a.signOut)))
 	mux.HandleFunc("GET /api/tenants/{tenantID}/canvases/{canvasID}", a.canvas)
 	mux.Handle("PUT /api/tenants/{tenantID}/canvases/{canvasID}/dimensions", in.Route(ingress.Session, http.HandlerFunc(a.setDimensions)))
+	mux.Handle("POST /api/tenants/{tenantID}/canvases/{canvasID}/objects/mutations", in.Route(ingress.Session, http.HandlerFunc(a.mutateObject)))
 	mux.HandleFunc("GET /api/tenants/{tenantID}/canvases/{canvasID}/media/usage", a.mediaUsage)
 	mux.Handle("POST /api/tenants/{tenantID}/canvases/{canvasID}/media/uploads", in.Route(ingress.Session, http.HandlerFunc(a.uploadMedia)))
 	mux.Handle("POST /api/tenants/{tenantID}/canvases/{canvasID}/media/references", in.Route(ingress.Session, http.HandlerFunc(a.attachMedia)))
@@ -767,9 +769,11 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request) {
 }
 
 type objectBody struct {
-	ID       string  `json:"id"`
-	Kind     string  `json:"kind"`
-	Content  string  `json:"content"`
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Content string `json:"content"`
+	// Size is the font size of a text object; other kinds have none.
+	Size     int     `json:"size,omitempty"`
 	X        int     `json:"x"`
 	Y        int     `json:"y"`
 	Width    int     `json:"width"`
@@ -801,7 +805,7 @@ func newCanvasBody(loaded canvas.Canvas) canvasBody {
 	}
 	for _, o := range loaded.Objects {
 		body.Objects = append(body.Objects, objectBody{
-			ID: o.ID, Kind: string(o.Kind), Content: o.Content,
+			ID: o.ID, Kind: string(o.Kind), Content: o.Content, Size: o.TextSize,
 			X: o.Transform.X, Y: o.Transform.Y, Width: o.Transform.Width, Height: o.Transform.Height,
 			Rotation: o.Transform.Rotation, Z: o.Z,
 		})

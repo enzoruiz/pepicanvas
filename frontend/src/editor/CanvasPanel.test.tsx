@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -435,6 +436,78 @@ describe("CanvasPanel", () => {
       "src",
       `/api/tenants/${tenantId}/canvases/${canvasId}/media/references/reference-1/content`,
     );
+    expect(calls).toHaveLength(1);
+  });
+
+  // S6: a confirmed text is shown from the canvas read again.
+  it("lets the owner add text and shows the reloaded canvas", async () => {
+    replies.push(ownCanvas());
+    renderPanel();
+    await ready();
+
+    fireEvent.change(
+      within(screen.getByRole("form", { name: "Add text" })).getByLabelText(
+        "Text",
+      ),
+      { target: { value: "New\nline" } },
+    );
+    replies.push(
+      json(200, { revision: 1, object_id: "obj-new", z: 2 }),
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 1,
+        objects: [
+          {
+            id: "obj-new",
+            kind: "text",
+            content: "New\nline",
+            size: 48,
+            x: 40,
+            y: 40,
+            width: 120,
+            height: 117,
+            rotation: 0,
+            z: 2,
+          },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add text" }));
+
+    await waitFor(() =>
+      expect(surface().querySelector("[data-text]")?.textContent).toBe(
+        "New\nline",
+      ),
+    );
+    expect(calls.map((call) => [call.method, call.path])).toEqual([
+      ["GET", "/api/canvas"],
+      [
+        "POST",
+        `/api/tenants/${tenantId}/canvases/${canvasId}/objects/mutations`,
+      ],
+      ["GET", "/api/canvas"],
+    ]);
+  });
+
+  // S7: clicking a text object selects it without taking a lock.
+  it("selects a text object on the surface without a lock", async () => {
+    replies.push(ownCanvas());
+    renderPanel();
+    await ready();
+    expect(
+      screen.queryByRole("button", { name: "Edit selected text" }),
+    ).not.toBeInTheDocument();
+
+    const box = surface().querySelector<HTMLElement>('[data-kind="text"]');
+    if (box === null) throw new Error("no text object");
+    fireEvent.click(box);
+
+    expect(
+      await screen.findByRole("button", { name: "Edit selected text" }),
+    ).toBeInTheDocument();
     expect(calls).toHaveLength(1);
   });
 

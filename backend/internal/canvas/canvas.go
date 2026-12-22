@@ -41,6 +41,12 @@ const (
 	// may still lie partly or fully outside the canvas area.
 	MaxObjectSize = 32768
 	MaxCoordinate = 32768
+
+	// Text objects have a whole font size in pixels and up to
+	// MaxTextCharacters Unicode code points. Their style is otherwise fixed.
+	MinTextSize       = 12
+	MaxTextSize       = 200
+	MaxTextCharacters = 500
 )
 
 // DefaultDimensions is the size of a newly created canvas.
@@ -79,10 +85,12 @@ type Transform struct {
 }
 
 // Object is one committed canvas object. A higher Z renders above a lower one.
+// TextSize is the font size of a text object and zero for every other kind.
 type Object struct {
 	ID        string
 	Kind      Kind
 	Content   string
+	TextSize  int
 	Transform Transform
 	Z         int64
 }
@@ -115,10 +123,12 @@ type SetDimensions struct {
 	Dimensions Dimensions
 }
 
-// CreateObject adds an object above every existing object.
+// CreateObject adds an object above every existing object. TextSize is
+// required for a text object and must be zero for every other kind.
 type CreateObject struct {
 	Kind      Kind
 	Content   string
+	TextSize  int
 	Transform Transform
 }
 
@@ -126,6 +136,14 @@ type CreateObject struct {
 type SetContent struct {
 	ObjectID string
 	Content  string
+}
+
+// SetText replaces the content and font size of a text object without
+// changing its place or order.
+type SetText struct {
+	ObjectID string
+	Content  string
+	Size     int
 }
 
 // SetTransform places an object and moves it above every other object.
@@ -140,7 +158,7 @@ type DeleteObject struct {
 }
 
 // Result is the committed outcome of one mutation. ObjectID and Z are set for
-// object mutations; Z is zero for SetContent and DeleteObject.
+// object mutations; Z is zero for SetContent, SetText and DeleteObject.
 type Result struct {
 	Revision int64
 	ObjectID string
@@ -199,7 +217,7 @@ func Validate(key Key, operation Operation, mutation Mutation) error {
 	// Only the value forms are mutations; a pointer could be nil, and its
 	// fingerprint would match the value form under a used operation ID.
 	switch mutation.(type) {
-	case SetDimensions, CreateObject, SetContent, SetTransform, DeleteObject:
+	case SetDimensions, CreateObject, SetContent, SetText, SetTransform, DeleteObject:
 	default:
 		return fmt.Errorf("%w: unsupported mutation %T", ErrInvalid, mutation)
 	}
@@ -220,10 +238,27 @@ func (m CreateObject) validate() error {
 	default:
 		return fmt.Errorf("%w: unknown object kind", ErrInvalid)
 	}
+	if m.Kind == KindText {
+		if err := validateText(m.Content, m.TextSize); err != nil {
+			return err
+		}
+	} else if m.TextSize != 0 {
+		return fmt.Errorf("%w: only text objects have a text size", ErrInvalid)
+	}
 	if err := validateContent(m.Content); err != nil {
 		return err
 	}
 	return m.Transform.validate()
+}
+
+func (m SetText) validate() error {
+	if err := validateIdentifier("object", m.ObjectID); err != nil {
+		return err
+	}
+	if err := validateText(m.Content, m.Size); err != nil {
+		return err
+	}
+	return validateContent(m.Content)
 }
 
 func (m SetContent) validate() error {
@@ -249,7 +284,17 @@ func (m SetDimensions) fields() [][]byte {
 }
 
 func (m CreateObject) fields() [][]byte {
-	return append([][]byte{[]byte("create_object"), []byte(m.Kind), []byte(m.Content)}, m.Transform.fields()...)
+	fields := append([][]byte{[]byte("create_object"), []byte(m.Kind), []byte(m.Content)}, m.Transform.fields()...)
+	// Only text has a size; leaving it out otherwise keeps the fingerprints
+	// of media objects retained before text sizes existed.
+	if m.TextSize != 0 {
+		fields = append(fields, intField(m.TextSize))
+	}
+	return fields
+}
+
+func (m SetText) fields() [][]byte {
+	return [][]byte{[]byte("set_text"), []byte(m.ObjectID), []byte(m.Content), intField(m.Size)}
 }
 
 func (m SetContent) fields() [][]byte {
@@ -294,6 +339,22 @@ func validateContent(content string) error {
 	}
 	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 		return fmt.Errorf("%w: content must be UTF-8 without NUL", ErrInvalid)
+	}
+	return nil
+}
+
+// validateText applies the text rules: a size within MinTextSize and
+// MaxTextSize, and 1 to MaxTextCharacters code points that are not all
+// white space. Line breaks are kept as written.
+func validateText(content string, size int) error {
+	if size < MinTextSize || size > MaxTextSize {
+		return fmt.Errorf("%w: text size must be within %d and %d", ErrInvalid, MinTextSize, MaxTextSize)
+	}
+	if strings.TrimSpace(content) == "" {
+		return fmt.Errorf("%w: text must not be empty or only white space", ErrInvalid)
+	}
+	if utf8.RuneCountInString(content) > MaxTextCharacters {
+		return fmt.Errorf("%w: text must have at most %d characters", ErrInvalid, MaxTextCharacters)
 	}
 	return nil
 }

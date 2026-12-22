@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -101,7 +102,7 @@ func TestEveryMutationKindSurvivesRestart(t *testing.T) {
 	server := pgtest.Start(t)
 	store, _ := openStore(t, server)
 	mustCreate(t, store, tenantA)
-	text := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.345678901234567}})
+	text := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "hello\nworld", TextSize: 48, Transform: canvas.Transform{X: -40, Y: 25, Width: 300, Height: 80, Rotation: 12.345678901234567}})
 	image := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{X: 5000, Y: 3000, Width: 64, Height: 64}})
 
 	steps := []struct {
@@ -164,7 +165,7 @@ func TestTransformRaisesObjectToTop(t *testing.T) {
 	mustCreate(t, store, tenantA)
 	var ids []string
 	for i := range 3 {
-		ids = append(ids, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
+		ids = append(ids, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
 	}
 	moved := canvas.Transform{X: 1, Y: 2, Width: 30, Height: 40, Rotation: 90}
 	result := apply(t, store, tenantA, canvas.SetTransform{ObjectID: ids[0], Transform: moved})
@@ -184,7 +185,7 @@ func TestConcurrentDimensionsAndZOrderFollowCommitOrder(t *testing.T) {
 	mustCreate(t, store, tenantA)
 	var objects []string
 	for i := range 6 {
-		objects = append(objects, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
+		objects = append(objects, apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: fmt.Sprint(i), TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}}).ObjectID)
 	}
 	base := mustLoad(t, store, tenantA).Revision
 
@@ -265,8 +266,8 @@ func TestConcurrentDimensionsAndZOrderFollowCommitOrder(t *testing.T) {
 func TestDeleteLeavesNoRecoverableState(t *testing.T) {
 	store, pool := openStore(t, pgtest.Start(t))
 	mustCreate(t, store, tenantA)
-	kept := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", Transform: canvas.Transform{Width: 1, Height: 1}})
-	gone := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "gone", Transform: canvas.Transform{Width: 1, Height: 1}})
+	kept := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
+	gone := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "gone", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	apply(t, store, tenantA, canvas.DeleteObject{ObjectID: gone.ObjectID})
 	after := mustLoad(t, store, tenantA)
 
@@ -275,6 +276,7 @@ func TestDeleteLeavesNoRecoverableState(t *testing.T) {
 	}
 	for _, mutation := range []canvas.Mutation{
 		canvas.SetContent{ObjectID: gone.ObjectID, Content: "back"},
+		canvas.SetText{ObjectID: gone.ObjectID, Content: "back", Size: 48},
 		canvas.SetTransform{ObjectID: gone.ObjectID, Transform: canvas.Transform{Width: 1, Height: 1}},
 		canvas.DeleteObject{ObjectID: gone.ObjectID},
 	} {
@@ -296,13 +298,14 @@ func TestTenantsNeverReadOrMutateEachOther(t *testing.T) {
 	tenantB := canvas.Key{TenantID: "tenant-b", CanvasID: tenantA.CanvasID}
 	mustCreate(t, store, tenantA)
 	mustCreate(t, store, tenantB)
-	objectA := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "a", Transform: canvas.Transform{Width: 1, Height: 1}})
-	objectB := apply(t, store, tenantB, canvas.CreateObject{Kind: canvas.KindText, Content: "b", Transform: canvas.Transform{Width: 1, Height: 1}})
+	objectA := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
+	objectB := apply(t, store, tenantB, canvas.CreateObject{Kind: canvas.KindText, Content: "b", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
 	apply(t, store, tenantA, canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 1000, Height: 1000}})
 	wantB := mustLoad(t, store, tenantB)
 
 	for _, mutation := range []canvas.Mutation{
 		canvas.SetContent{ObjectID: objectB.ObjectID, Content: "stolen"},
+		canvas.SetText{ObjectID: objectB.ObjectID, Content: "stolen", Size: 48},
 		canvas.SetTransform{ObjectID: objectB.ObjectID, Transform: canvas.Transform{Width: 1, Height: 1}},
 		canvas.DeleteObject{ObjectID: objectB.ObjectID},
 	} {
@@ -332,7 +335,7 @@ func TestInvalidMutationLeavesCanvasUnchanged(t *testing.T) {
 	for _, mutation := range []canvas.Mutation{
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 319, Height: 180}},
 		canvas.SetDimensions{Dimensions: canvas.Dimensions{Width: 3840, Height: 2161}},
-		canvas.CreateObject{Kind: canvas.KindText, Content: "a\x00", Transform: canvas.Transform{Width: 1, Height: 1}},
+		canvas.CreateObject{Kind: canvas.KindText, Content: "a\x00", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}},
 	} {
 		if _, err := store.Apply(context.Background(), tenantA, nextOperation(t), mutation); !errors.Is(err, canvas.ErrInvalid) {
 			t.Fatalf("%+v: error = %v, want ErrInvalid", mutation, err)
@@ -349,4 +352,80 @@ func objectIDs(c canvas.Canvas) []string {
 		ids = append(ids, object.ID)
 	}
 	return ids
+}
+
+func TestTextObjectsKeepContentSizeAndLineBreaksAfterRestart(t *testing.T) {
+	server := pgtest.Start(t)
+	store, _ := openStore(t, server)
+	mustCreate(t, store, tenantA)
+	// 500 code points, multi-byte and with line breaks, at both size limits.
+	longest := strings.Repeat("ñ", 248) + "\n\n" + strings.Repeat("é", 250)
+	small := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: longest, TextSize: canvas.MinTextSize, Transform: canvas.Transform{X: 1, Y: 2, Width: 300, Height: 80}})
+	large := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: " top\r\n  indented\n", TextSize: canvas.MaxTextSize, Transform: canvas.Transform{Width: 10, Height: 10, Rotation: 45}})
+	image := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 64, Height: 64}})
+	want := []canvas.Object{
+		{ID: small.ObjectID, Kind: canvas.KindText, Content: longest, TextSize: 12, Transform: canvas.Transform{X: 1, Y: 2, Width: 300, Height: 80}, Z: small.Z},
+		{ID: large.ObjectID, Kind: canvas.KindText, Content: " top\r\n  indented\n", TextSize: 200, Transform: canvas.Transform{Width: 10, Height: 10, Rotation: 45}, Z: large.Z},
+		{ID: image.ObjectID, Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 64, Height: 64}, Z: image.Z},
+	}
+	server.Restart(t)
+	store, _ = openStore(t, server)
+	if got := mustLoad(t, store, tenantA).Objects; !reflect.DeepEqual(got, want) {
+		t.Fatalf("created text after restart:\n got %+v\nwant %+v", got, want)
+	}
+
+	edited := apply(t, store, tenantA, canvas.SetText{ObjectID: small.ObjectID, Content: "line one\n\nline three", Size: canvas.MaxTextSize})
+	if edited != (canvas.Result{Revision: 4, ObjectID: small.ObjectID}) {
+		t.Fatalf("SetText result = %+v, want revision 4 for %s without a new order", edited, small.ObjectID)
+	}
+	want[0].Content, want[0].TextSize = "line one\n\nline three", 200
+	server.Restart(t)
+	store, _ = openStore(t, server)
+	got := mustLoad(t, store, tenantA)
+	if got.Revision != 4 || !reflect.DeepEqual(got.Objects, want) {
+		t.Fatalf("edited text after restart: revision %d\n got %+v\nwant %+v", got.Revision, got.Objects, want)
+	}
+}
+
+func TestRejectedTextMutationsLeaveCanvasUnchanged(t *testing.T) {
+	store, pool := openStore(t, pgtest.Start(t))
+	mustCreate(t, store, tenantA)
+	text := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindText, Content: "kept", TextSize: 48, Transform: canvas.Transform{Width: 1, Height: 1}})
+	image := apply(t, store, tenantA, canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-1", Transform: canvas.Transform{Width: 1, Height: 1}})
+	want := mustLoad(t, store, tenantA)
+	retained := operationRows(t, pool, tenantA)
+	box := canvas.Transform{Width: 1, Height: 1}
+
+	for _, rejected := range []struct {
+		name     string
+		mutation canvas.Mutation
+		err      error
+	}{
+		{"create 501 characters", canvas.CreateObject{Kind: canvas.KindText, Content: strings.Repeat("a", 501), TextSize: 48, Transform: box}, canvas.ErrInvalid},
+		{"create empty", canvas.CreateObject{Kind: canvas.KindText, Content: "", TextSize: 48, Transform: box}, canvas.ErrInvalid},
+		{"create only white space", canvas.CreateObject{Kind: canvas.KindText, Content: " \n\t ", TextSize: 48, Transform: box}, canvas.ErrInvalid},
+		{"create size 11", canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 11, Transform: box}, canvas.ErrInvalid},
+		{"create size 201", canvas.CreateObject{Kind: canvas.KindText, Content: "a", TextSize: 201, Transform: box}, canvas.ErrInvalid},
+		{"create image with a size", canvas.CreateObject{Kind: canvas.KindImage, Content: "asset-2", TextSize: 48, Transform: box}, canvas.ErrInvalid},
+		{"edit 501 characters", canvas.SetText{ObjectID: text.ObjectID, Content: strings.Repeat("a", 501), Size: 48}, canvas.ErrInvalid},
+		{"edit empty", canvas.SetText{ObjectID: text.ObjectID, Content: "", Size: 48}, canvas.ErrInvalid},
+		{"edit only white space", canvas.SetText{ObjectID: text.ObjectID, Content: "\n  \n", Size: 48}, canvas.ErrInvalid},
+		{"edit size 11", canvas.SetText{ObjectID: text.ObjectID, Content: "a", Size: 11}, canvas.ErrInvalid},
+		{"edit size 201", canvas.SetText{ObjectID: text.ObjectID, Content: "a", Size: 201}, canvas.ErrInvalid},
+		{"edit an image", canvas.SetText{ObjectID: image.ObjectID, Content: "a", Size: 48}, canvas.ErrInvalid},
+		{"edit a missing object", canvas.SetText{ObjectID: "missing", Content: "a", Size: 48}, canvas.ErrNotFound},
+	} {
+		if _, err := store.Apply(context.Background(), tenantA, nextOperation(t), rejected.mutation); !errors.Is(err, rejected.err) {
+			t.Fatalf("%s: error = %v, want %v", rejected.name, err, rejected.err)
+		}
+	}
+	if got := mustLoad(t, store, tenantA); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rejected text mutations changed the canvas:\n got %+v\nwant %+v", got, want)
+	}
+	if rows := operationRows(t, pool, tenantA); rows != retained {
+		t.Fatalf("rejected text mutations retained %d operations, want %d", rows, retained)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM canvas_outbox"); n != 2 {
+		t.Fatalf("outbox records = %d, want only the 2 creations", n)
+	}
 }

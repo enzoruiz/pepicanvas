@@ -159,7 +159,7 @@ func newRevocationEnv(t *testing.T) *revocationEnv {
 	e.store.SetMembership(moderator, access.Membership{TenantID: "tenant-a", Role: access.RoleModerator, Subscription: active})
 	key := canvas.Key{TenantID: "tenant-a", CanvasID: "main"}
 	e.canvases.byID[key] = canvas.Canvas{Key: key, Dimensions: canvas.DefaultDimensions, Revision: 3, Objects: []canvas.Object{
-		{ID: "obj-a", Kind: canvas.KindText, Content: "content of tenant-a", Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1},
+		{ID: "obj-a", Kind: canvas.KindText, Content: "content of tenant-a", TextSize: 48, Transform: canvas.Transform{Width: 10, Height: 10}, Z: 1},
 	}}
 	r := &revocationEnv{env: e, trace: &trace{}, ownerID: owner, moderatorID: moderator}
 	r.media = &actorMedia{trace: r.trace}

@@ -132,7 +132,7 @@ func TestLoadIsASnapshotUnderConcurrentCreates(t *testing.T) {
 	var creators sync.WaitGroup
 	for i := range 24 {
 		creators.Go(func() {
-			mutation := canvas.CreateObject{Kind: canvas.KindText, Content: "x", Transform: canvas.Transform{X: i, Width: 1, Height: 1}}
+			mutation := canvas.CreateObject{Kind: canvas.KindText, Content: "x", TextSize: 48, Transform: canvas.Transform{X: i, Width: 1, Height: 1}}
 			if _, err := store.Apply(context.Background(), tenantA, nextOperation(t), mutation); err != nil {
 				t.Errorf("concurrent CreateObject: %v", err)
 			}
@@ -209,8 +209,8 @@ func TestBoundariesRoundTrip(t *testing.T) {
 	mustCreate(t, store, key)
 
 	low := canvas.Transform{X: -canvas.MaxCoordinate, Y: -canvas.MaxCoordinate, Width: canvas.MaxObjectSize, Height: 1, Rotation: math.Nextafter(360, 0)}
-	created := mustApply(t, store, key, operation, canvas.CreateObject{Kind: canvas.KindText, Content: content, Transform: low})
-	want := canvas.Object{ID: created.ObjectID, Kind: canvas.KindText, Content: content, Transform: low, Z: created.Z}
+	created := mustApply(t, store, key, operation, canvas.CreateObject{Kind: canvas.KindVideo, Content: content, Transform: low})
+	want := canvas.Object{ID: created.ObjectID, Kind: canvas.KindVideo, Content: content, Transform: low, Z: created.Z}
 	if got := mustLoad(t, store, key); len(got.Objects) != 1 || !reflect.DeepEqual(got.Objects[0], want) {
 		t.Fatalf("boundary object = %+v, want %+v", got.Objects, want)
 	}

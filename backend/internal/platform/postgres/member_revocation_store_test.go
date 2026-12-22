@@ -76,8 +76,8 @@ func testMemberRevocationCommitsEverythingAtOnce(t *testing.T, f invitations) {
 	moderator := seedModerator(t, f, owner, email)
 	acceptedAt := f.clock.Now()
 	canvasID := canvasOf(t, f.pool, tenant)
-	exec(t, f.pool, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z)
-		VALUES ($1, $2, 'object-1', 'text', 'kept', 1, 2, 3, 4, 0, 1)`, tenant, canvasID)
+	exec(t, f.pool, `INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, text_size, x, y, width, height, rotation, z)
+		VALUES ($1, $2, 'object-1', 'text', 'kept', 48, 1, 2, 3, 4, 0, 1)`, tenant, canvasID)
 	content := contentText(t, f.pool, tenant)
 
 	members, err := f.svc.Members(ctx, owner)

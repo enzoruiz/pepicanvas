@@ -149,6 +149,69 @@ describe("CanvasSurface", () => {
     ]);
   });
 
+  // S1: the fixed style, in the box's top-left corner, keeping newlines.
+  it("renders text in the fixed style at its size", () => {
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        objects={[
+          object({
+            content: "First line\n  second line\n\nlast",
+            size: 72,
+            x: 40,
+            y: 40,
+            width: 300,
+            height: 90,
+          }),
+        ]}
+      />,
+    );
+
+    const [box] = objectsOf(container);
+    const texts = box.querySelectorAll<HTMLElement>("[data-text]");
+    expect(texts).toHaveLength(1);
+    const text = texts[0];
+    expect(text.textContent).toBe("First line\n  second line\n\nlast");
+    expect(text.style.fontFamily).toBe("Inter");
+    expect(text.style.fontWeight).toBe("700");
+    expect(text.style.fontSize).toBe("72px");
+    expect(text.style.color).toBe("rgb(255, 255, 255)");
+    expect(text.style.background).toBe("transparent");
+    expect(text.style.textAlign).toBe("left");
+    expect(text.style.whiteSpace).toBe("pre-wrap");
+    expect(text.style.overflow).toBe("visible");
+    expect(text.style.position).toBe("absolute");
+    expect(text.style.left).toBe("0px");
+    expect(text.style.top).toBe("0px");
+    expect(text.style.margin).toBe("0px");
+    expect(text.style.padding).toBe("0px");
+    expect(box.style.overflow).toBe("");
+  });
+
+  it("selects an object on click and outlines only the selected one", () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <CanvasSurface
+        width={1920}
+        height={1080}
+        selectedId="b"
+        onSelect={onSelect}
+        objects={[
+          object({ id: "a", content: "one", size: 20 }),
+          object({ id: "b", content: "two", size: 20, z: 1 }),
+        ]}
+      />,
+    );
+
+    const [first, second] = objectsOf(container);
+    expect(first.style.outline).toBe("");
+    expect(second.style.outline).not.toBe("");
+    fireEvent.click(first);
+    expect(onSelect).toHaveBeenCalledWith("a");
+    expect(container.innerHTML).not.toContain('"a"');
+  });
+
   it("renders an image object as an image filling its box", () => {
     const mediaSource = vi.fn((content: string) => `/media/${content}`);
     const { container } = render(
