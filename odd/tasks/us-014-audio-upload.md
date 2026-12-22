@@ -137,7 +137,7 @@ Out of scope (S1): "Mezcla, volumen por objeto, forma de onda y visualización e
 - [x] T4 S6, S7, S10, S14-S16, S18 — upload content types and declared limit, content route for audio, two tenants, CSRF/Origin, rate, trace. Route: worker, test-first. Commit: `75120ea`
 - [x] T5 S8, S9, S11 — MediaPanel audio types and reasons, CanvasSurface draws no audio, editor audio controls. Route: worker, test-first. Commit: `ea1d3f6`
 - [x] T6 S19 — cmd/backup restore E2E with a ready audio asset and its object restored byte for byte. Route: worker, test-first. Commit: `5aadf09`
-- [x] T7 S11-S19 — docs/stack.md US-014 bullet and the content-route sentence, focused checks. Route: worker. Commit:
+- [x] T7 S11-S19 — docs/stack.md US-014 bullet and the content-route sentence, focused checks. Route: worker. Commit: `7aa1382`
 
 ## Log
 
