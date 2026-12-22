@@ -166,7 +166,7 @@ El reporte guarda resultado, problemas, ID de la copia, instantes del snapshot, 
 
 ## Prueba
 
-`TestBackupAndRestoreEndToEnd` (`backend/cmd/backup`) corre con PostgreSQL 17.4 y MinIO reales, con `pg_dump` y `pg_restore` de la imagen fijada: crea una copia de dos tenants con una fila en cada tabla base de `public`, assets `ready`, uno `pending` y uno `quarantined` y eventos de outbox resueltos y pendientes; restaura en una base y un bucket nuevos con `PASS`, y comprueba que cada tabla coincide, que una escritura posterior al snapshot no aparece, que solo los assets `ready` se restauran y sirven, con sus bytes y su dueño, y que los eventos pendientes siguen sin resolver. También prueba una restauración con `-max-rpo 1ns` que queda `INCONCLUSIVE` con `rpo_exceeded`, un destino no limpio, una copia alterada, la guarda de aislamiento, una copia fallida que conserva la anterior y la retención.
+`TestBackupAndRestoreEndToEnd` (`backend/cmd/backup`) corre con PostgreSQL 17.4 y MinIO reales, con `pg_dump` y `pg_restore` de la imagen fijada: crea una copia de dos tenants con una fila en cada tabla base de `public`, assets `ready`, uno `pending` y uno `quarantined` y eventos de outbox resueltos y pendientes; restaura en una base y un bucket nuevos con `PASS`, y comprueba que cada tabla coincide, que una escritura posterior al snapshot no aparece, que solo los assets `ready` se restauran y sirven, con sus bytes y su dueño, que los objetos `text` conservan su `text_size` y la referencia de un objeto `video` resuelve a su asset `ready`, que ninguna consulta de integridad informa violaciones y que los eventos pendientes siguen sin resolver. También prueba una restauración con `-max-rpo 1ns` que queda `INCONCLUSIVE` con `rpo_exceeded`, un destino no limpio, una copia alterada, la guarda de aislamiento, una copia fallida que conserva la anterior y la retención.
 
 ```sh
 cd backend && PEPICANVAS_REQUIRE_POSTGRES=1 go test -race -count=1 ./cmd/backup/...
@@ -192,6 +192,8 @@ Consumidores cerrados que declaran CTRL-RESTORE-01, más los de la regla 9. «Hu
 | US-006 (#16) | Demostrado: huellas de `membership_revocations`, `memberships`, `tenants` (`access_version`) y `access_cuts`, con un corte `revocation` pendiente. |
 | US-007 (#17) | Demostrado: huella de `canvases` con dimensiones distintas de las de defecto, junto con su revisión y sus eventos de outbox. |
 | US-011 (#24) | Demostrado: assets `image`, `gif` y `video` restaurados byte a byte con su dueño, el objeto `image` del canvas y su referencia, y `reference_targets_ready` sin violaciones. |
+| US-008 (#21) | Demostrado: huella de `canvas_objects` con objetos `text` de dos tenants y `text_size` 12, 48 y 200; el contenido y el tamaño restaurados son idénticos a los del punto de la copia. |
+| US-012 (#25) | Demostrado: un objeto `video` cuyo contenido es una referencia que, después de restaurar, resuelve al asset `video` `ready`, restaurado byte a byte con su dueño, y `reference_targets_ready` sin violaciones. |
 | US-016 (#19) | Demostrado: `usage_used_matches_ready`, `usage_reserved_matches_pending` y `outbox_usage_version_not_ahead` sin violaciones, y huella de `media_usage` con su versión. |
 | TE-018 (#46) | No aplica: define el catálogo de controles y su validador, sin estado durable que respaldar. |
 | TE-001 (#1) | No aplica: no lista CTRL-RESTORE-01; es una política pura sin estado durable, que decide sobre los hechos restaurados. |

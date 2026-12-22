@@ -415,8 +415,11 @@ const (
 
 // seed stores two tenants whose usage, references and outbox agree. Tenant
 // t1 has two ready assets (300 bytes), one pending upload still inside its
-// reservation (50), one quarantined asset, one reference, and two unsettled
-// outbox events; tenant t2 has one ready asset and one reference. Every
+// reservation (50), one quarantined asset, an image and a video object
+// whose references resolve to its ready image and video, two text objects
+// (sizes 48 and 200) and two unsettled outbox events; tenant t2 has one ready
+// asset, one image object with its reference and one text object (size 12)
+// (US-008, US-012: CTRL-RESTORE-01 retroactive proof). Every
 // other table holds one row of the consumer that writes it (operation
 // records, sessions, operators, invitations, access cuts), so the set covers
 // every table.
@@ -429,11 +432,14 @@ INSERT INTO accounts (account_id, email, password_hash, created_at) VALUES
 INSERT INTO tenants (tenant_id, subscription_status, owner_account_id, canvas_id) VALUES
   ('t1', 'active', '`+accountOne+`', 'c1'), ('t2', 'active', '`+accountTwo+`', 'c1');
 INSERT INTO memberships (tenant_id, account_id, role) VALUES ('t1', '`+accountOne+`', 'owner'), ('t2', '`+accountTwo+`', 'owner');
-INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 2, 3), ('t2', 'c1', 1280, 720, 1, 2);
+INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 2, 5), ('t2', 'c1', 1280, 720, 1, 3);
 INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z, text_size) VALUES
   ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1, 48),
   ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 200, 100, 12.5, 2, NULL),
-  ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1, NULL);
+  ('t1', 'c1', 'o3', 'video', 'r2', 300, 300, 640, 360, 0, 3, NULL),
+  ('t1', 'c1', 'o4', 'text', 'title', 5, 5, 300, 220, 0, 4, 200),
+  ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1, NULL),
+  ('t2', 'c1', 'o2', 'text', 'note', 0, 120, 80, 20, 0, 2, 12);
 INSERT INTO media_usage (tenant_id, canvas_id, used_bytes, reserved_bytes, version) VALUES
   ('t1', 'c1', 300, 50, 1), ('t2', 'c1', 10, 0, 0);
 INSERT INTO media_assets (tenant_id, canvas_id, asset_id, state, kind, declared_bytes, storage_key, reserved_at, state_changed_at) VALUES
@@ -442,7 +448,7 @@ INSERT INTO media_assets (tenant_id, canvas_id, asset_id, state, kind, declared_
   ('t1', 'c1', 'a3', 'pending', NULL, 50, 'media/t1/c1/a3', now(), now()),
   ('t1', 'c1', 'a4', 'quarantined', 'image', 70, 'media/t1/c1/a4', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
   ('t2', 'c1', 'b1', 'ready', 'gif', 10, 'media/t2/c1/b1', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
-INSERT INTO media_references (tenant_id, canvas_id, reference_id, asset_id) VALUES ('t1', 'c1', 'r1', 'a1'), ('t2', 'c1', 'r1', 'b1');
+INSERT INTO media_references (tenant_id, canvas_id, reference_id, asset_id) VALUES ('t1', 'c1', 'r1', 'a1'), ('t1', 'c1', 'r2', 'a2'), ('t2', 'c1', 'r1', 'b1');
 INSERT INTO canvas_outbox (tenant_id, canvas_id, revision, operation_id, kind, mutation, object_id, z, created_at, next_attempt_at, settled_at, outcome) VALUES
   ('t1', 'c1', 1, 'op-t1-1', 'create_object', '{}', 'o1', 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered'),
   ('t1', 'c1', 2, 'op-t1-2', 'create_object', '{}', 'o2', 2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
@@ -500,6 +506,18 @@ func seedObjects(t *testing.T) []seededObject {
 		object("t1", "a4", 70, false), object("t2", "b1", 10, true),
 	}
 }
+
+// textObjectsQuery lists every text object with its content and size.
+const textObjectsQuery = `SELECT tenant_id || '/' || object_id || '=' || content || ':' || text_size::text
+FROM canvas_objects WHERE kind = 'text' ORDER BY 1`
+
+// videoObjectsQuery resolves every video object's reference to its ready
+// asset, as GetReadyReference does when the canvas serves it.
+const videoObjectsQuery = `SELECT o.tenant_id || '/' || o.object_id || '=' || r.reference_id || '>' || a.asset_id || ':' || a.kind || ':' || a.storage_key
+FROM canvas_objects o
+JOIN media_references r ON r.tenant_id = o.tenant_id AND r.canvas_id = o.canvas_id AND r.reference_id = o.content
+JOIN media_assets a ON a.tenant_id = r.tenant_id AND a.canvas_id = r.canvas_id AND a.asset_id = r.asset_id AND a.state = 'ready'
+WHERE o.kind = 'video' ORDER BY 1`
 
 // domainQueries read what a restore must preserve. Quarantined assets are
 // left out: the reconciler purges them after the restore.
@@ -855,6 +873,25 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		}
 		if states := queryStrings(t, target, "SELECT asset_id || '=' || state FROM media_assets ORDER BY 1"); !slices.Equal(states, []string{"a1=ready", "a2=ready", "a3=pending", "b1=ready"}) {
 			t.Fatalf("restored asset states = %v", states)
+		}
+		if len(report.Checks) == 0 {
+			t.Fatal("report holds no integrity checks")
+		}
+		for _, check := range report.Checks {
+			if check.Violations != 0 {
+				t.Fatalf("integrity check %+v; want no violations", check)
+			}
+		}
+		// US-008 (#21): text objects keep their content and size, at both
+		// bounds of the allowed range.
+		if texts := queryStrings(t, target, textObjectsQuery); !slices.Equal(texts, []string{"t1/o1=hello:48", "t1/o4=title:200", "t2/o2=note:12"}) {
+			t.Fatalf("restored text objects = %v", texts)
+		}
+		// US-012 (#25): a video object's content is a reference that still
+		// resolves to its ready video asset; the object loop below checks that
+		// asset's bytes and owner.
+		if videos := queryStrings(t, target, videoObjectsQuery); !slices.Equal(videos, []string{"t1/o3=r2>a2:video:media/t1/c1/a2"}) {
+			t.Fatalf("restored video objects = %v; want t1/o3 resolving to the ready video a2", videos)
 		}
 
 		var wantKeys []string
