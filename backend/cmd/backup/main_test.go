@@ -417,9 +417,11 @@ const (
 // t1 has two ready assets (300 bytes), one pending upload still inside its
 // reservation (50), one quarantined asset, an image and a video object
 // whose references resolve to its ready image and video, two text objects
-// (sizes 48 and 200) and two unsettled outbox events; tenant t2 has one ready
-// asset, one image object with its reference and one text object (size 12)
-// (US-008, US-012: CTRL-RESTORE-01 retroactive proof). Every
+// (sizes 48 and 200) and three unsettled outbox events; its image and video
+// were transformed on top of the text with their natural aspect kept, one
+// transform delivered and one pending; tenant t2 has one ready asset, one
+// image object with its reference and one text object (size 12) (US-008,
+// US-009, US-012: CTRL-RESTORE-01 proof). Every
 // other table holds one row of the consumer that writes it (operation
 // records, sessions, operators, invitations, access cuts), so the set covers
 // every table.
@@ -432,11 +434,11 @@ INSERT INTO accounts (account_id, email, password_hash, created_at) VALUES
 INSERT INTO tenants (tenant_id, subscription_status, owner_account_id, canvas_id) VALUES
   ('t1', 'active', '`+accountOne+`', 'c1'), ('t2', 'active', '`+accountTwo+`', 'c1');
 INSERT INTO memberships (tenant_id, account_id, role) VALUES ('t1', '`+accountOne+`', 'owner'), ('t2', '`+accountTwo+`', 'owner');
-INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 2, 5), ('t2', 'c1', 1280, 720, 1, 3);
+INSERT INTO canvases (tenant_id, canvas_id, width, height, revision, next_z) VALUES ('t1', 'c1', 1920, 1080, 4, 7), ('t2', 'c1', 1280, 720, 1, 3);
 INSERT INTO canvas_objects (tenant_id, canvas_id, object_id, kind, content, x, y, width, height, rotation, z, text_size, aspect_width, aspect_height) VALUES
   ('t1', 'c1', 'o1', 'text', 'hello', 0, 0, 100, 50, 0, 1, 48, NULL, NULL),
-  ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 200, 100, 12.5, 2, NULL, 200, 100),
-  ('t1', 'c1', 'o3', 'video', 'r2', 300, 300, 640, 360, 0, 3, NULL, 640, 360),
+  ('t1', 'c1', 'o2', 'image', 'r1', 10, 10, 400, 225, 12.5, 5, NULL, 1920, 1080),
+  ('t1', 'c1', 'o3', 'video', 'r2', 300, 300, 304, 540, 270, 6, NULL, 1080, 1920),
   ('t1', 'c1', 'o4', 'text', 'title', 5, 5, 300, 220, 0, 4, 200, NULL, NULL),
   ('t2', 'c1', 'o1', 'image', 'r1', 0, 0, 100, 100, 0, 1, NULL, 100, 100),
   ('t2', 'c1', 'o2', 'text', 'note', 0, 120, 80, 20, 0, 2, 12, NULL, NULL);
@@ -453,6 +455,8 @@ INSERT INTO canvas_outbox (tenant_id, canvas_id, revision, operation_id, kind, m
   ('t1', 'c1', 1, 'op-t1-1', 'create_object', '{}', 'o1', 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered'),
   ('t1', 'c1', 2, 'op-t1-2', 'create_object', '{}', 'o2', 2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
   ('t1', 'c1', NULL, 'op-t1-3', 'media_usage', '{"version": 1}', '', 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
+  ('t1', 'c1', 3, 'op-t1-4', 'set_transform', '{}', 'o2', 5, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL, NULL),
+  ('t1', 'c1', 4, 'op-t1-5', 'set_transform', '{}', 'o3', 6, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered'),
   ('t2', 'c1', 1, 'op-t2-1', 'create_object', '{}', 'o1', 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:01Z', 'delivered');
 INSERT INTO canvas_operations (tenant_id, canvas_id, operation_id, fingerprint, revision, object_id, z, correlation_id, accepted_at) VALUES
   ('t1', 'c1', 'op-t1-1', decode(repeat('01', 32), 'hex'), 1, 'o1', 1, 'corr-canvas', '2026-11-01T00:00:00Z');
@@ -518,6 +522,13 @@ FROM canvas_objects o
 JOIN media_references r ON r.tenant_id = o.tenant_id AND r.canvas_id = o.canvas_id AND r.reference_id = o.content
 JOIN media_assets a ON a.tenant_id = r.tenant_id AND a.canvas_id = r.canvas_id AND a.asset_id = r.asset_id AND a.state = 'ready'
 WHERE o.kind = 'video' ORDER BY 1`
+
+// placedObjectsQuery lists every image and video object with its place,
+// rotation, order and kept aspect, and every canvas with its revision and
+// next order (US-009).
+const placedObjectsQuery = `SELECT tenant_id || '/' || object_id || '=' || x || ',' || y || ' ' || width || 'x' || height || '@' || rotation || ' z' || z || ' aspect ' || aspect_width || 'x' || aspect_height
+FROM canvas_objects WHERE kind IN ('image', 'video')
+UNION ALL SELECT tenant_id || ' revision ' || revision || ' next_z ' || next_z FROM canvases ORDER BY 1`
 
 // domainQueries read what a restore must preserve. Quarantined assets are
 // left out: the reconciler purges them after the restore.
@@ -845,7 +856,7 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		report := readReport(t, out.runDir)
 		if report.Result != backup.ResultPass || report.SetID != setID || !report.SnapshotAt.Equal(snapshotAt) ||
 			report.RPOSeconds != out.rpo || report.RTOSeconds != out.rto || report.RPOSeconds < 0 ||
-			report.Assets != 3 || report.AssetBytes != 310 || report.PendingOutbox != 2 ||
+			report.Assets != 3 || report.AssetBytes != 310 || report.PendingOutbox != 3 ||
 			report.Reconciliation.Purged != 1 || report.Reconciliation.OrphansDeleted != 0 || !report.Reconciliation.Complete ||
 			report.MaxRPOSeconds != 24*60*60 || report.MaxRTOSeconds != 4*60*60 {
 			t.Fatalf("report = %+v", report)
@@ -868,8 +879,8 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		if late := queryStrings(t, target, "SELECT account_id FROM accounts WHERE email = 'late@example.test'"); len(late) != 0 {
 			t.Fatalf("a write after the snapshot was restored: %v", late)
 		}
-		if pending := queryStrings(t, target, "SELECT operation_id FROM canvas_outbox WHERE settled_at IS NULL ORDER BY 1"); !slices.Equal(pending, []string{"op-t1-2", "op-t1-3"}) {
-			t.Fatalf("unsettled outbox rows = %v; want op-t1-2 and op-t1-3 still retryable", pending)
+		if pending := queryStrings(t, target, "SELECT operation_id || ':' || kind FROM canvas_outbox WHERE settled_at IS NULL ORDER BY 1"); !slices.Equal(pending, []string{"op-t1-2:create_object", "op-t1-3:media_usage", "op-t1-4:set_transform"}) {
+			t.Fatalf("unsettled outbox rows = %v; want op-t1-2, op-t1-3 and the transform op-t1-4 still retryable", pending)
 		}
 		if states := queryStrings(t, target, "SELECT asset_id || '=' || state FROM media_assets ORDER BY 1"); !slices.Equal(states, []string{"a1=ready", "a2=ready", "a3=pending", "b1=ready"}) {
 			t.Fatalf("restored asset states = %v", states)
@@ -886,6 +897,15 @@ VALUES ('cccccccccccccccccccccccccccccccc', 'late@example.test', 'hash-late', no
 		// bounds of the allowed range.
 		if texts := queryStrings(t, target, textObjectsQuery); !slices.Equal(texts, []string{"t1/o1=hello:48", "t1/o4=title:200", "t2/o2=note:12"}) {
 			t.Fatalf("restored text objects = %v", texts)
+		}
+		// US-009 (#22): transformed image and video objects keep their place,
+		// rotation, top order and natural aspect, and the canvas its revision
+		// and next order, so the next transform still goes on top.
+		if placed := queryStrings(t, target, placedObjectsQuery); !slices.Equal(placed, []string{
+			"t1 revision 4 next_z 7", "t1/o2=10,10 400x225@12.5 z5 aspect 1920x1080", "t1/o3=300,300 304x540@270 z6 aspect 1080x1920",
+			"t2 revision 1 next_z 3", "t2/o1=0,0 100x100@0 z1 aspect 100x100",
+		}) {
+			t.Fatalf("restored placed objects = %v", placed)
 		}
 		// US-012 (#25): a video object's content is a reference that still
 		// resolves to its ready video asset; the object loop below checks that
