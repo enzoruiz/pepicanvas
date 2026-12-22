@@ -1,4 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CanvasObject } from "../canvas/CanvasSurface";
@@ -110,5 +116,45 @@ describe("AudioControls", () => {
 
     expect(screen.getByRole("listitem")).toHaveTextContent("Audio 1");
     expect(document.querySelector("audio")).toBeNull();
+  });
+
+  // US-014 L16: with a delete action, each listed audio offers its delete;
+  // without one (a read-only view), none does.
+  it("offers the delete of each audio only when given the action", () => {
+    const onDelete = vi.fn();
+    const { rerender } = render(
+      <AudioControls
+        objects={[audio("b", "reference-b", 5), audio("a", "reference-a", 2)]}
+        mediaSource={(content) => `/media/${content}`}
+      />,
+    );
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+
+    rerender(
+      <AudioControls
+        objects={[audio("b", "reference-b", 5), audio("a", "reference-a", 2)]}
+        mediaSource={(content) => `/media/${content}`}
+        onDelete={onDelete}
+      />,
+    );
+    const items = within(
+      screen.getByRole("list", { name: "Audio" }),
+    ).getAllByRole("listitem");
+    fireEvent.click(
+      within(items[1]).getByRole("button", { name: "Delete Audio 2" }),
+    );
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith("b");
+
+    rerender(
+      <AudioControls
+        objects={[audio("a", "reference-a", 2)]}
+        mediaSource={(content) => `/media/${content}`}
+        onDelete={onDelete}
+        deleteDisabled
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Delete Audio 1" }),
+    ).toBeDisabled();
   });
 });

@@ -558,6 +558,124 @@ describe("ModeratedCanvases", () => {
       `${canvasPath(first)}/media/references/reference-1/content`,
     );
   });
+
+  // US-014 L16: a moderator deletes a listed audio of a moderated canvas
+  // with US-010's lock and confirmation; the refreshed canvas no longer
+  // lists it, and it offers no transform.
+  it("deletes a listed audio of a moderated canvas", async () => {
+    const withAudio = (revision: number, objects: unknown[]) =>
+      json(200, {
+        canvas_id: first.canvas,
+        width: 1280,
+        height: 720,
+        revision,
+        objects,
+      });
+    replies.push(
+      memberships(first),
+      withAudio(1, [
+        {
+          id: "obj-1",
+          kind: "audio",
+          content: "reference-1",
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          rotation: 0,
+          z: 1,
+        },
+      ]),
+    );
+    render(
+      <ModeratedCanvases
+        session={{
+          accountId: "0123456789abcdef0123456789abcdef",
+          email: "mod@example.com",
+          csrfToken: "csrf-mod",
+          operator: false,
+        }}
+      />,
+    );
+    await screen.findByText("1280 × 720");
+
+    replies.push(
+      json(201, {
+        lock_session_id: "pls-1",
+        heartbeat_interval_ms: 60_000,
+        ttl_ms: 5000,
+      }),
+      json(200, {
+        outcome: "granted",
+        object_id: "obj-1",
+        holder: { name: "mod@example.com", mine: true },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete Audio 1" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete object",
+    });
+    expect(calls[3]).toMatchObject({
+      path: `${canvasPath(first)}/locks/sessions/pls-1/acquire`,
+      body: { object_id: "obj-1" },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Transform selected object" }),
+    ).not.toBeInTheDocument();
+
+    replies.push(
+      json(200, { revision: 2, object_id: "obj-1", z: 0 }),
+      json(200, { outcome: "released" }),
+      { status: 204 },
+      withAudio(2, []),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete permanently" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Audio" })).toBeNull(),
+    );
+    expect(
+      calls.find(
+        (call) => call.path === `${canvasPath(first)}/objects/mutations`,
+      )?.body,
+    ).toMatchObject({
+      type: "delete_object",
+      mutation: { object_id: "obj-1" },
+    });
+  });
+
+  it("offers no audio delete without a session", async () => {
+    replies.push(
+      memberships(first),
+      json(200, {
+        canvas_id: first.canvas,
+        width: 1280,
+        height: 720,
+        revision: 1,
+        objects: [
+          {
+            id: "obj-1",
+            kind: "audio",
+            content: "reference-1",
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            rotation: 0,
+            z: 1,
+          },
+        ],
+      }),
+    );
+    render(<ModeratedCanvases />);
+    await screen.findByText("1280 × 720");
+
+    expect(
+      screen.queryByRole("button", { name: "Delete Audio 1" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 // deferNextFetch makes the next request wait until the test answers it,

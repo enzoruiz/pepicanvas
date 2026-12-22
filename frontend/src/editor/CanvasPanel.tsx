@@ -205,38 +205,48 @@ export function CanvasPanel({
               onSelect={setSelectedId}
             />
           </div>
-          <AudioControls
-            objects={state.canvas.objects}
-            mediaSource={(content) =>
-              mediaContentUrl(
-                state.canvas.tenantId,
-                state.canvas.canvasId,
-                content,
-              )
-            }
-          />
-          <LockOwners
-            tenantId={state.canvas.tenantId}
-            canvasId={state.canvas.canvasId}
-          />
-          <TextPanel
-            session={session}
-            canvas={state.canvas}
-            selectedId={selectedId}
-            onChanged={() => setReloads((count) => count + 1)}
-          />
-          <TransformPanel
-            session={session}
-            canvas={state.canvas}
-            selectedId={selectedId}
-            onChanged={() => setReloads((count) => count + 1)}
-          />
+          {/* The audio list deletes through the DeletePanel's lock and
+              confirmation (US-014 L16); an audio is never selected, so it
+              offers no transform. */}
           <DeletePanel
             session={session}
             canvas={state.canvas}
             selectedId={selectedId}
             onChanged={() => setReloads((count) => count + 1)}
-          />
+          >
+            {({ requestDelete, busy }) => (
+              <>
+                <AudioControls
+                  objects={state.canvas.objects}
+                  mediaSource={(content) =>
+                    mediaContentUrl(
+                      state.canvas.tenantId,
+                      state.canvas.canvasId,
+                      content,
+                    )
+                  }
+                  onDelete={requestDelete}
+                  deleteDisabled={busy}
+                />
+                <LockOwners
+                  tenantId={state.canvas.tenantId}
+                  canvasId={state.canvas.canvasId}
+                />
+                <TextPanel
+                  session={session}
+                  canvas={state.canvas}
+                  selectedId={selectedId}
+                  onChanged={() => setReloads((count) => count + 1)}
+                />
+                <TransformPanel
+                  session={session}
+                  canvas={state.canvas}
+                  selectedId={selectedId}
+                  onChanged={() => setReloads((count) => count + 1)}
+                />
+              </>
+            )}
+          </DeletePanel>
           <form
             aria-labelledby="canvas-size-heading"
             onSubmit={(event) => void submit(event, state.canvas)}

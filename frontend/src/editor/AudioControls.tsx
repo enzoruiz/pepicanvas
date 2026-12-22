@@ -7,6 +7,11 @@ interface AudioControlsProps {
   // The URL of an audio object's content, or undefined to leave its control
   // without a player.
   mediaSource: (content: string) => string | undefined;
+  // Starts the delete of an audio object (US-010's DeletePanel flow), or
+  // undefined for a view that may not delete.
+  onDelete?: (objectId: string) => void;
+  // Disables every delete while one is under way.
+  deleteDisabled?: boolean;
 }
 
 // The reusable audio controls of a canvas (US-014): one entry per audio
@@ -14,8 +19,14 @@ interface AudioControlsProps {
 // file name. The surface draws no audio, so the OBS overlay shows none. A
 // native player lets the editor hear it on demand; it never plays on its
 // own and loads nothing until played, so a reload or a reconnection starts
-// no sound. Its playback is never stored.
-export function AudioControls({ objects, mediaSource }: AudioControlsProps) {
+// no sound. Its playback is never stored. An audio object is never drawn,
+// so it is never selected on the surface: its delete is offered here.
+export function AudioControls({
+  objects,
+  mediaSource,
+  onDelete,
+  deleteDisabled = false,
+}: AudioControlsProps) {
   // One editor shows the controls of several canvases.
   const heading = useId();
   // A stable sort keeps the stored order among objects with the same z.
@@ -35,6 +46,15 @@ export function AudioControls({ objects, mediaSource }: AudioControlsProps) {
               <span>{label}</span>
               {src !== undefined && (
                 <audio aria-label={label} src={src} controls preload="none" />
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  disabled={deleteDisabled}
+                  onClick={() => onDelete(object.id)}
+                >
+                  Delete {label}
+                </button>
               )}
             </li>
           );
