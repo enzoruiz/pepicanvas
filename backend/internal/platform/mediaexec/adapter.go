@@ -241,6 +241,18 @@ func checkStagedAudio(input, mediaType string) error {
 	if media.SniffAudio(head[:count]) != mediaType {
 		return newError(ErrorUnsupportedMedia)
 	}
+	// Readers disagree on a WAV with more chunks than one fmt and one data
+	// chunk, so it must be exactly its chunks (US-014 T9).
+	if mediaType == media.AudioWAV {
+		info, err := file.Stat()
+		if err != nil {
+			return newError(ErrorStagingFailed)
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return newError(ErrorStagingFailed)
+		}
+		return wavChunksWellFormed(file, info.Size())
+	}
 	return nil
 }
 

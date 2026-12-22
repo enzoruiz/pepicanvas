@@ -49,7 +49,8 @@ func wavFrames(total int) string { return audioFrames(total, 1024, 48000) }
 
 var (
 	mp3Head = []byte("ID3\x04\x00\x00\x00\x00\x00\x00")
-	wavHead = []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
+	// wavHead is a well-formed WAV: one fmt chunk, then one data chunk.
+	wavHead = wavOf(fmtChunk, dataChunk)
 )
 
 // TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits pins the
@@ -95,6 +96,9 @@ func TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits(t *testing.T) 
 
 		{name: "MP3 bytes without an audio signature", metadata: mp3Probe("1.000000"), input: []byte("x"), reject: media.RejectionUnsupportedKind, calls: 1},
 		{name: "WAV probe over MP3 bytes", metadata: wavProbe("1.000000"), input: mp3Head, reject: media.RejectionUnsupportedKind, calls: 1},
+		// T9: a WAV is its RIFF chunks exactly (L10).
+		{name: "WAV with a second data chunk", metadata: wavProbe("1.000000"), input: wavOf(fmtChunk, dataChunk, dataChunk), reject: media.RejectionInvalidMetadata, calls: 1},
+		{name: "WAV with bytes past its data chunk", metadata: wavProbe("1.000000"), input: wavOf(fmtChunk, dataChunk, []byte("junk")), reject: media.RejectionInvalidMetadata, calls: 1},
 		{name: "MP3 probe over WAV bytes", metadata: mp3Probe("1.000000"), input: wavHead, reject: media.RejectionUnsupportedKind, calls: 1},
 		{name: "one byte over the limit", metadata: wavProbe("1.000000"), input: wavHead, limits: func(l *media.Limits) { l.MaxAudioBytes = int64(len(wavHead)) - 1 }, reject: media.RejectionInputTooLarge, calls: 1},
 		{name: "declared beyond the limit and any trim", metadata: mp3Probe("60.171626"), input: mp3Head, reject: media.RejectionDurationExceeded, calls: 1},

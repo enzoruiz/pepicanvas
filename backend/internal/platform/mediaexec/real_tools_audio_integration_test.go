@@ -71,7 +71,13 @@ func TestRealToolsAudioLimits(t *testing.T) {
 		{name: "truncated MP3", sample: truncatedAudio(mp3AtLimit), reject: media.RejectionInvalidMetadata},
 		{name: "MP3 whose header declares 10 s of 60 s", sample: lyingMP3(mp3AtLimit, 10*48000/1152), reject: media.RejectionInvalidMetadata},
 		{name: "MP3 with a corrupt frame", sample: corruptAudio(mp3AtLimit, 100), reject: media.RejectionDecodeFailed},
-		{name: "truncated WAV", sample: truncatedAudio(wavAtLimit), reject: media.RejectionDecodeFailed},
+		// T9 (L10): a truncated WAV no longer holds its declared chunks.
+		{name: "truncated WAV", sample: truncatedAudio(wavAtLimit), reject: media.RejectionInvalidMetadata},
+		// ffmpeg decodes the last data chunk, other readers the first.
+		{name: "WAV with a second data chunk", sample: secondDataChunk(audioSampleAt(samples, "two-data.wav", 8000, "120", "-c:a", "pcm_s16le", "-f", "wav"), 8000*2), reject: media.RejectionInvalidMetadata},
+		// The data chunk declares 30 s and 90 s of PCM follow it.
+		{name: "WAV with PCM past its data chunk", sample: shortDataChunk(audioSampleAt(samples, "long-data.wav", 8000, "90", "-c:a", "pcm_s16le", "-f", "wav"), 30*8000*2), reject: media.RejectionInvalidMetadata},
+		{name: "ffmpeg WAV with its LIST chunk", sample: wavAtLimit, want: accepted{media.AudioWAV, 60 * time.Second, 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,6 +229,34 @@ func junkPadded(sample func(*testing.T) []byte, size int) func(*testing.T) []byt
 func leadingJunk(sample func(*testing.T) []byte) func(*testing.T) []byte {
 	return func(t *testing.T) []byte {
 		return append([]byte("not an audio header"), sample(t)...)
+	}
+}
+
+// secondDataChunk appends a data chunk of size silent bytes to a WAV and
+// updates its RIFF size.
+func secondDataChunk(sample func(*testing.T) []byte, size int) func(*testing.T) []byte {
+	return func(t *testing.T) []byte {
+		wav := slices.Clone(sample(t))
+		chunk := make([]byte, 8+size)
+		copy(chunk, "data")
+		binary.LittleEndian.PutUint32(chunk[4:], uint32(size))
+		wav = append(wav, chunk...)
+		binary.LittleEndian.PutUint32(wav[4:], uint32(len(wav)-8))
+		return wav
+	}
+}
+
+// shortDataChunk rewrites the size of a WAV's data chunk to size, leaving
+// the rest of its PCM after the chunk.
+func shortDataChunk(sample func(*testing.T) []byte, size int) func(*testing.T) []byte {
+	return func(t *testing.T) []byte {
+		wav := slices.Clone(sample(t))
+		data := bytes.Index(wav, []byte("data"))
+		if data < 0 || int(binary.LittleEndian.Uint32(wav[data+4:])) <= size {
+			t.Fatal("WAV sample has no data chunk longer than the new size")
+		}
+		binary.LittleEndian.PutUint32(wav[data+4:], uint32(size))
+		return wav
 	}
 }
 
