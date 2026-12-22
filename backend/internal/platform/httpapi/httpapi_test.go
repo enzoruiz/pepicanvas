@@ -36,7 +36,7 @@ const (
 )
 
 // canvases serves seeded canvases and the empty canvases activations created,
-// and applies dimension changes, text creations, and text edits over them,
+// and applies dimension changes, text creations, text edits, and deletes over them,
 // retaining operations as the PostgreSQL canvas store does.
 type canvases struct {
 	mu        sync.Mutex
@@ -117,6 +117,13 @@ func (c *canvases) Apply(_ context.Context, key canvas.Key, operation canvas.Ope
 			return canvas.Result{}, fmt.Errorf("%w: only text objects have text", canvas.ErrInvalid)
 		}
 		current.Objects[i].Content, current.Objects[i].TextSize = m.Content, m.Size
+		result.ObjectID = m.ObjectID
+	case canvas.DeleteObject:
+		i := slices.IndexFunc(current.Objects, func(o canvas.Object) bool { return o.ID == m.ObjectID })
+		if i < 0 {
+			return canvas.Result{}, canvas.ErrNotFound
+		}
+		current.Objects = slices.Delete(current.Objects, i, i+1)
 		result.ObjectID = m.ObjectID
 	default:
 		return canvas.Result{}, fmt.Errorf("fake canvases: unsupported mutation %T", mutation)

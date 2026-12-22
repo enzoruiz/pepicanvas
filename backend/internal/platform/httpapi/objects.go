@@ -31,6 +31,8 @@ type objectMutationDecoder func(raw json.RawMessage) (canvas.Mutation, error)
 var objectMutations = map[string]objectMutationDecoder{
 	"create_text": decodeCreateText,
 	"set_text":    decodeSetText,
+	// US-010: deleting needs the object's lease.
+	"delete_object": decodeDeleteObject,
 }
 
 // objectMutationBody is the envelope of every object mutation. The mutation
@@ -99,6 +101,23 @@ func decodeSetText(raw json.RawMessage) (canvas.Mutation, error) {
 		return nil, errMissingFields
 	}
 	return canvas.SetText{ObjectID: *body.ObjectID, Content: *body.Content, Size: *body.Size}, nil
+}
+
+type deleteObjectBody struct {
+	ObjectID *string `json:"object_id"`
+}
+
+// decodeDeleteObject decodes {object_id} into canvas.DeleteObject (US-010).
+// Deleting is permanent: there is no restore mutation.
+func decodeDeleteObject(raw json.RawMessage) (canvas.Mutation, error) {
+	var body deleteObjectBody
+	if err := decodeMutation(raw, &body); err != nil {
+		return nil, err
+	}
+	if body.ObjectID == nil {
+		return nil, errMissingFields
+	}
+	return canvas.DeleteObject{ObjectID: *body.ObjectID}, nil
 }
 
 // decodeMutation decodes one JSON object into into with the rules of
