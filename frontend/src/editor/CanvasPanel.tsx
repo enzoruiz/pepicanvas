@@ -10,6 +10,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { DeletePanel } from "./DeletePanel";
 import { TextPanel } from "./TextPanel";
 import { TransformPanel } from "./TransformPanel";
 
@@ -214,6 +215,12 @@ export function CanvasPanel({
             onChanged={() => setReloads((count) => count + 1)}
           />
           <TransformPanel
+            session={session}
+            canvas={state.canvas}
+            selectedId={selectedId}
+            onChanged={() => setReloads((count) => count + 1)}
+          />
+          <DeletePanel
             session={session}
             canvas={state.canvas}
             selectedId={selectedId}

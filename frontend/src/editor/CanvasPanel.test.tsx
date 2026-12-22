@@ -602,6 +602,71 @@ describe("CanvasPanel", () => {
     ]);
   });
 
+  // US-010 S4, S6: a selected object offers its delete, which needs no lock
+  // until it is asked for, and a confirmed delete reloads the canvas
+  // without the object.
+  it("deletes a selected object and shows the reloaded canvas", async () => {
+    replies.push(ownCanvas());
+    renderPanel();
+    await ready();
+    expect(
+      screen.queryByRole("button", { name: "Delete selected object" }),
+    ).not.toBeInTheDocument();
+
+    const box = surface().querySelector<HTMLElement>('[data-kind="text"]');
+    if (box === null) throw new Error("no text object");
+    const objectId = "cccccccccccccccccccccccccccccccc";
+    fireEvent.click(box);
+    replies.push(
+      json(201, {
+        lock_session_id: "pls-1",
+        heartbeat_interval_ms: 60_000,
+        ttl_ms: 5000,
+      }),
+      json(200, {
+        outcome: "granted",
+        object_id: objectId,
+        holder: { name: "alice@example.com", mine: true },
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete selected object" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete object",
+    });
+    expect(calls).toHaveLength(3);
+
+    replies.push(
+      json(200, { revision: 2, object_id: objectId, z: 0 }),
+      json(200, { outcome: "released" }),
+      { status: 204 },
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision: 2,
+        objects: [],
+      }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete permanently" }),
+    );
+
+    await waitFor(() =>
+      expect(surface().querySelector('[data-kind="text"]')).toBeNull(),
+    );
+    expect(calls.map((call) => [call.method, call.path])).toContainEqual([
+      "POST",
+      `/api/tenants/${tenantId}/canvases/${canvasId}/objects/mutations`,
+    ]);
+    expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/canvas" });
+    expect(
+      screen.queryByRole("button", { name: "Delete selected object" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("loads the canvas again when asked to refresh", async () => {
     replies.push(ownCanvas());
     const { rerender } = render(

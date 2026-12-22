@@ -11,6 +11,7 @@ import {
 } from "../auth/api";
 import { CanvasSurface } from "../canvas/CanvasSurface";
 import { LockOwners } from "../locks/LockOwners";
+import { DeletePanel } from "./DeletePanel";
 import { TextPanel } from "./TextPanel";
 import { TransformPanel } from "./TransformPanel";
 
@@ -232,6 +233,14 @@ export function ModeratedCanvases({
                         onChanged={() => void refresh(entry)}
                       />
                     </>
+                  )}
+                  {session && (
+                    <DeletePanel
+                      session={session}
+                      canvas={canvas.value}
+                      selectedId={selectedId}
+                      onChanged={() => void refresh(entry)}
+                    />
                   )}
                 </>
               ) : (

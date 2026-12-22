@@ -214,6 +214,35 @@ describe("ModeratedCanvases", () => {
     expect(calls[2].headers["X-CSRF-Token"]).toBe("csrf-mod");
   });
 
+  // US-010: a moderator may delete (the edit permission), and nothing is
+  // offered without a session.
+  it("offers a moderator the delete of a selected object", async () => {
+    replies.push(memberships(first), canvas(first.canvas, 1280, 720));
+    const { container } = render(
+      <ModeratedCanvases
+        session={{
+          accountId: "0123456789abcdef0123456789abcdef",
+          email: "mod@example.com",
+          csrfToken: "csrf-mod",
+          operator: false,
+        }}
+      />,
+    );
+    await screen.findByText("1280 × 720");
+    expect(
+      screen.queryByRole("button", { name: "Delete selected object" }),
+    ).not.toBeInTheDocument();
+
+    const box = container.querySelector<HTMLElement>('[data-kind="text"]');
+    if (box === null) throw new Error("no text object");
+    fireEvent.click(box);
+
+    expect(
+      await screen.findByRole("button", { name: "Delete selected object" }),
+    ).toBeInTheDocument();
+    expect(calls).toHaveLength(2);
+  });
+
   it("shows who holds each lock of every moderated canvas", async () => {
     replies.push(
       memberships(first, second),
