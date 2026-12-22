@@ -666,6 +666,8 @@ func TestInspectVideoChecksContainerLimitsAndDecodedFrames(t *testing.T) {
 		{name: "landscape over the long side", metadata: largeVideo, want: media.RejectionDimensionsExceeded, calls: 1},
 		{name: "portrait over the long side", metadata: portraitVideo, want: media.RejectionDimensionsExceeded, calls: 1},
 		{name: "duration over 60 s", metadata: longVideo, want: media.RejectionDurationExceeded, calls: 1},
+		{name: "rotated by a display matrix", metadata: strings.Replace(videoProbeJSON(), `"nb_frames":"2"`, `"nb_frames":"2","side_data_list":[{"side_data_type":"Display Matrix","rotation":90}]`, 1), want: media.RejectionInvalidMetadata, calls: 1},
+		{name: "non-square sample aspect ratio", metadata: strings.Replace(videoProbeJSON(), `"nb_frames":"2"`, `"nb_frames":"2","sample_aspect_ratio":"4:3"`, 1), want: media.RejectionInvalidMetadata, calls: 1},
 		{name: "frame count not declared", metadata: strings.Replace(videoProbeJSON(), `,"nb_frames":"2"`, "", 1), want: media.RejectionInvalidMetadata, calls: 1},
 		{name: "frames are not decodable", metadata: videoProbeJSON(), fail: map[string]Result{stageFrames: FailedResult(FailureToolExit)}, want: media.RejectionDecodeFailed, calls: 2},
 		{name: "frame metadata is malformed", metadata: videoProbeJSON(), frames: `{"frames":[`, want: media.RejectionInvalidMetadata, calls: 2},

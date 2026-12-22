@@ -58,6 +58,14 @@ func TestRealToolsVideoLimits(t *testing.T) {
 		{name: "H.264 in MOV", sample: videoSample(samples, "clip.mov", 320, 240, 2, "1", false, h264, "-f", "mov"), reject: media.RejectionUnsupportedKind},
 		{name: "H.264 in 3GP", sample: videoSample(samples, "clip.3gp", 320, 240, 2, "1", false, h264, "-f", "3gp"), reject: media.RejectionUnsupportedKind},
 		{name: "WebM VP9", sample: videoSample(samples, "clip.webm", 320, 240, 2, "1", false, []string{"-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"}, "-f", "webm"), reject: media.RejectionUnsupportedKind},
+		// L9: a display that differs from the decoded frames has no
+		// established size: rotated or anamorphic samples are rejected.
+		{name: "rotated 90", sample: rotatedMP4(samples, "rotated-90.mp4", "90", videoSample(samples, "unrotated.mp4", 320, 240, 2, "1", true, h264, append(aac, "-f", "mp4")...)), reject: media.RejectionInvalidMetadata},
+		{name: "rotated 180", sample: rotatedMP4(samples, "rotated-180.mp4", "180", videoSample(samples, "unrotated.mp4", 320, 240, 2, "1", true, h264, append(aac, "-f", "mp4")...)), reject: media.RejectionInvalidMetadata},
+		{name: "rotated 270", sample: rotatedMP4(samples, "rotated-270.mp4", "270", videoSample(samples, "unrotated.mp4", 320, 240, 2, "1", true, h264, append(aac, "-f", "mp4")...)), reject: media.RejectionInvalidMetadata},
+		{name: "rotated 0 is not rotated", sample: rotatedMP4(samples, "rotated-0.mp4", "0", videoSample(samples, "unrotated.mp4", 320, 240, 2, "1", true, h264, append(aac, "-f", "mp4")...)), want: accepted{size: media.Dimensions{Width: 320, Height: 240}, duration: time.Second, streams: 2}},
+		{name: "SAR 4:3", sample: videoSample(samples, "anamorphic.mp4", 320, 240, 2, "1", false, append([]string{"-vf", "setsar=4/3"}, h264...), "-f", "mp4"), reject: media.RejectionInvalidMetadata},
+		{name: "SAR 1:1", sample: videoSample(samples, "square.mp4", 320, 240, 2, "1", false, append([]string{"-vf", "setsar=1/1"}, h264...), "-f", "mp4"), want: accepted{size: media.Dimensions{Width: 320, Height: 240}, duration: time.Second, streams: 1}},
 		// The moov box comes first, so ffprobe declares every frame and only
 		// the frame probe finds the missing ones.
 		{name: "truncated MP4", sample: truncatedMP4(videoSample(samples, "truncated.mp4", 320, 240, 10, "2", true, h264, append(aac, "-movflags", "+faststart", "-f", "mp4")...)), reject: media.RejectionInvalidMetadata},
@@ -191,6 +199,32 @@ func paddedMP4(sample func(*testing.T) []byte, size int) func(*testing.T) []byte
 		binary.BigEndian.PutUint32(padded[len(valid):], uint32(boxSize))
 		copy(padded[len(valid)+4:], "free")
 		return padded
+	}
+}
+
+// rotatedMP4 remuxes an MP4 with a display matrix rotating it by degrees.
+func rotatedMP4(dir, name, degrees string, sample func(*testing.T) []byte) func(*testing.T) []byte {
+	return func(t *testing.T) []byte {
+		t.Helper()
+		input := filepath.Join(dir, name+".source.mp4")
+		if err := os.WriteFile(input, sample(t), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output := filepath.Join(dir, name)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		command := exec.CommandContext(ctx, realFFmpegPath, "-hide_banner", "-v", "error", "-nostdin", "-y",
+			"-display_rotation", degrees, "-i", input, "-map", "0", "-c", "copy", "-f", "mp4", output)
+		command.Env = []string{"HOME=" + dir, "LANG=C", "LC_ALL=C", "TMPDIR=" + dir}
+		command.Dir = dir
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("rotate %s: %v: %s", name, err, out)
+		}
+		contents, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contents
 	}
 }
 

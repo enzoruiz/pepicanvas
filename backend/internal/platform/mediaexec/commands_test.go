@@ -23,7 +23,7 @@ func TestCommandSpecsUseExactShellFreeTokensAndPrivateEnvironment(t *testing.T) 
 			name: "metadata probe",
 			got:  metadataCommand(config, dir, input),
 			path: config.FFprobePath,
-			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames", "-of", "json", input},
+			args: []string{"-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio:stream_tags=rotate:stream_side_data=side_data_type,rotation", "-of", "json", input},
 		},
 		{
 			name: "GIF and video frame probe",

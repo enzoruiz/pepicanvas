@@ -457,3 +457,50 @@ func TestNormalizeProbeDeclaresTheVideoStreamSizeAndFrameCount(t *testing.T) {
 		})
 	}
 }
+
+// TestNormalizeProbeRejectsRotatedOrAnamorphicVideo pins L9: a video whose
+// display differs from its decoded frames, by a display matrix, a rotate tag
+// or a non-square sample aspect ratio, has no compatible established size.
+// The side data and SAR are the ffprobe 6.1.1 output for such MP4 samples.
+func TestNormalizeProbeRejectsRotatedOrAnamorphicVideo(t *testing.T) {
+	t.Parallel()
+
+	displayMatrix := func(rotation string) string {
+		return `,"side_data_list":[{"side_data_type":"Display Matrix","rotation":` + rotation + `}]`
+	}
+	for _, tt := range []struct {
+		name   string
+		extra  string
+		reject bool
+	}{
+		{name: "rotated 90", extra: displayMatrix("90"), reject: true},
+		{name: "rotated 180", extra: displayMatrix("-180"), reject: true},
+		{name: "rotated 270", extra: displayMatrix("-90"), reject: true},
+		{name: "flipped without rotation", extra: displayMatrix("0"), reject: true},
+		{name: "rotate tag 90", extra: `,"tags":{"rotate":"90"}`, reject: true},
+		{name: "SAR 4:3", extra: `,"sample_aspect_ratio":"4:3"`, reject: true},
+		{name: "SAR 1:2", extra: `,"sample_aspect_ratio":"1:2"`, reject: true},
+		{name: "malformed SAR", extra: `,"sample_aspect_ratio":"square"`, reject: true},
+		{name: "SAR 1:1", extra: `,"sample_aspect_ratio":"1:1","tags":{}`},
+		{name: "unknown SAR 0:1", extra: `,"sample_aspect_ratio":"0:1"`},
+		{name: "rotate tag 0", extra: `,"tags":{"rotate":"0"}`},
+		{name: "no side data", extra: ``},
+		{name: "empty side data", extra: `,"side_data_list":[]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.TrimSuffix(mp4Video(1920, 1080, "2.5", "75"), "}") + tt.extra + "}"
+			inspection, _, err := NormalizeProbe(probe("mov,mp4,m4a,3gp,3g2,mj2", stream+","+audio("aac", "2.5"), "2.5"), 1234, maxProbeBytes)
+			if tt.reject {
+				assertAdapterError(t, err, ErrorInvalidProbe)
+				return
+			}
+			if err != nil {
+				t.Fatalf("NormalizeProbe() error = %v, want nil", err)
+			}
+			if inspection.Kind != media.KindVideo || inspection.Dimensions != (media.Dimensions{Width: 1920, Height: 1080}) {
+				t.Fatalf("inspection = %#v, want a 1920x1080 video", inspection)
+			}
+		})
+	}
+}

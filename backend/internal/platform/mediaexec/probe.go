@@ -144,6 +144,41 @@ type probeStream struct {
 	Height    int             `json:"height"`
 	Duration  json.RawMessage `json:"duration"`
 	Frames    string          `json:"nb_frames"`
+	// SampleAspectRatio, Tags and SideData describe how the stream
+	// displays; only a video stream must display as its decoded frames.
+	SampleAspectRatio string            `json:"sample_aspect_ratio"`
+	Tags              probeStreamTags   `json:"tags"`
+	SideData          []probeStreamSide `json:"side_data_list"`
+}
+
+type probeStreamTags struct {
+	Rotate string `json:"rotate"`
+}
+
+type probeStreamSide struct {
+	Type string `json:"side_data_type"`
+}
+
+// displaysAsDecoded reports whether the stream displays exactly as its
+// decoded frames: no display matrix, which the MP4 demuxer exports only when
+// it rotates or flips the frames, no rotate tag other than 0, and a square
+// sample aspect ratio. ffprobe 6.1.1 reports an absent or unknown ratio as
+// no field or "0:1", which display as square.
+func (stream probeStream) displaysAsDecoded() bool {
+	for _, side := range stream.SideData {
+		if side.Type == "Display Matrix" {
+			return false
+		}
+	}
+	if stream.Tags.Rotate != "" && stream.Tags.Rotate != "0" {
+		return false
+	}
+	switch stream.SampleAspectRatio {
+	case "", "0:1", "1:1":
+		return true
+	default:
+		return false
+	}
 }
 
 // NormalizeProbe parses bounded ffprobe JSON and enforces the closed MVP
@@ -341,7 +376,8 @@ func classifyVideo(base media.Inspection, videos, audios []probeStream, normaliz
 	if len(videos) != 1 || len(audios) > 1 || videos[0].CodecName != videoCodec || (len(audios) == 1 && audios[0].CodecName != audioCodec) {
 		return media.Inspection{}, normalizedFormat{}, ErrorUnsupportedMedia
 	}
-	if videos[0].Width <= 0 || videos[0].Height <= 0 {
+	// A rotated or anamorphic video has no established display size.
+	if videos[0].Width <= 0 || videos[0].Height <= 0 || !videos[0].displaysAsDecoded() {
 		return media.Inspection{}, normalizedFormat{}, ErrorInvalidProbe
 	}
 	if len(audios) == 1 && (audios[0].Width != 0 || audios[0].Height != 0) {

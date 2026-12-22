@@ -12,7 +12,9 @@ func metadataCommand(config Config, dir, input string) Command {
 	return command(config.FFprobePath, dir,
 		"-hide_banner", "-v", "error", "-nostdin",
 		"-protocol_whitelist", "file",
-		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames",
+		// The sample aspect ratio, rotate tag and display matrix tell
+		// whether a video displays as its decoded frames.
+		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio:stream_tags=rotate:stream_side_data=side_data_type,rotation",
 		"-of", "json", input,
 	)
 }
