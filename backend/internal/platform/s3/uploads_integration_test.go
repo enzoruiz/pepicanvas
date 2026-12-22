@@ -141,21 +141,22 @@ func (p *pipeline) objects(t *testing.T) []canvas.Object {
 
 // wantImageObject checks US-011 S8: the upload created exactly one image
 // object, on top, named after its asset and showing its reference.
-func (p *pipeline) wantImageObject(t *testing.T, result media.UploadResult, transform canvas.Transform) {
+func (p *pipeline) wantImageObject(t *testing.T, result media.UploadResult, transform canvas.Transform, natural canvas.Aspect) {
 	t.Helper()
-	p.wantObject(t, result, canvas.KindImage, transform)
+	p.wantObject(t, result, canvas.KindImage, transform, natural)
 }
 
 // wantObject checks US-011 S8 and US-012 S8: the upload created exactly one
-// object of kind, on top, named after its asset and showing its reference.
-func (p *pipeline) wantObject(t *testing.T, result media.UploadResult, kind canvas.Kind, transform canvas.Transform) {
+// object of kind, on top, named after its asset and showing its reference,
+// keeping the aspect of its natural size (US-009).
+func (p *pipeline) wantObject(t *testing.T, result media.UploadResult, kind canvas.Kind, transform canvas.Transform, natural canvas.Aspect) {
 	t.Helper()
 	objects := p.objects(t)
 	if result.ObjectID != result.AssetID || len(objects) == 0 {
 		t.Fatalf("upload %+v with canvas objects %+v, want the asset's object", result, objects)
 	}
 	top := objects[len(objects)-1]
-	want := canvas.Object{ID: result.AssetID, Kind: kind, Content: fmt.Sprintf("object-%d", p.seq), Transform: transform, Z: top.Z}
+	want := canvas.Object{ID: result.AssetID, Kind: kind, Content: fmt.Sprintf("object-%d", p.seq), Transform: transform, Aspect: natural, Z: top.Z}
 	if top != want {
 		t.Fatalf("top object = %+v, want %+v", top, want)
 	}
@@ -235,7 +236,7 @@ func TestUploadsOverS3LeaveNothingRecoverable(t *testing.T) {
 
 	mode = "accept"
 	kept := p.upload(t, data)
-	p.wantImageObject(t, kept, canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16})
+	p.wantImageObject(t, kept, canvas.Transform{X: 952, Y: 532, Width: 16, Height: 16}, canvas.Aspect{Width: 16, Height: 16})
 	baseline := p.usage(t)
 	keptObjects := p.objects(t)
 
@@ -362,7 +363,7 @@ func TestVideoUploadsOverS3LeaveNothingRecoverable(t *testing.T) {
 		t.Fatalf("Ready: %v", err)
 	}
 	p.ready[asset.StorageKey] = true
-	p.wantObject(t, kept, canvas.KindVideo, portrait)
+	p.wantObject(t, kept, canvas.KindVideo, portrait, canvas.Aspect{Width: 1080, Height: 1920})
 	baseline := p.usage(t)
 	if baseline.UsedBytes != int64(len(data)) || baseline.ReservedBytes != 0 {
 		t.Fatalf("usage = %+v, want the video's bytes used", baseline)
@@ -431,7 +432,7 @@ func TestVideoUploadsOverS3LeaveNothingRecoverable(t *testing.T) {
 	t.Run("released video after Sweep", func(t *testing.T) {
 		mode = "accept"
 		released := p.upload(t, data)
-		p.wantObject(t, released, canvas.KindVideo, portrait)
+		p.wantObject(t, released, canvas.KindVideo, portrait, canvas.Aspect{Width: 1080, Height: 1920})
 		asset, err := p.store.Ready(context.Background(), uploadKey, released.AssetID)
 		if err != nil {
 			t.Fatalf("Ready: %v", err)
@@ -503,7 +504,7 @@ func TestUploadsOverS3WithRealInspector(t *testing.T) {
 	}
 
 	active = adapter(media.DefaultLimits())
-	p.wantImageObject(t, p.upload(t, valid), canvas.Transform{X: 928, Y: 516, Width: 64, Height: 48})
+	p.wantImageObject(t, p.upload(t, valid), canvas.Transform{X: 928, Y: 516, Width: 64, Height: 48}, canvas.Aspect{Width: 64, Height: 48})
 	wantEmptyTempRoot(t)
 	baseline := p.usage(t)
 
@@ -573,7 +574,7 @@ func TestUploadsOverS3WithRealInspector(t *testing.T) {
 		if result.Kind != media.KindVideo {
 			t.Fatalf("Upload = %+v, want a video", result)
 		}
-		p.wantObject(t, result, canvas.KindVideo, canvas.Transform{X: 928, Y: 516, Width: 64, Height: 48})
+		p.wantObject(t, result, canvas.KindVideo, canvas.Transform{X: 928, Y: 516, Width: 64, Height: 48}, canvas.Aspect{Width: 64, Height: 48})
 		wantEmptyTempRoot(t)
 	})
 }

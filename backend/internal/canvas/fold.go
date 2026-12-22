@@ -42,7 +42,7 @@ func Fold(c Canvas, mutation Mutation, result Result) (Canvas, error) {
 		if err := freeZ(next.Objects, "", result.Z); err != nil {
 			return Canvas{}, err
 		}
-		next.Objects = append(next.Objects, Object{ID: result.ObjectID, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Z: result.Z})
+		next.Objects = append(next.Objects, Object{ID: result.ObjectID, Kind: m.Kind, Content: m.Content, TextSize: m.TextSize, Transform: m.Transform, Aspect: m.ObjectAspect(), Z: result.Z})
 	case SetContent:
 		i := index(next.Objects, m.ObjectID)
 		if i < 0 {
@@ -59,6 +59,9 @@ func Fold(c Canvas, mutation Mutation, result Result) (Canvas, error) {
 		i := index(next.Objects, m.ObjectID)
 		if i < 0 {
 			return Canvas{}, fmt.Errorf("%w: unknown object", ErrInvalid)
+		}
+		if err := KeepsAspect(next.Objects[i].Aspect, m.Transform); err != nil {
+			return Canvas{}, err
 		}
 		if err := freeZ(next.Objects, m.ObjectID, result.Z); err != nil {
 			return Canvas{}, err

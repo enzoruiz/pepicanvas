@@ -132,6 +132,19 @@ export interface TextEdit {
   size: number;
 }
 
+// A move, resize, or rotation of an object under its lock (US-009).
+export interface TransformEdit {
+  operationId: string;
+  // The lock session that holds the object's lock (US-020).
+  lockSessionId: string;
+  objectId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+}
+
 export type ApiError =
   | "bad_request"
   | "unauthorized"
@@ -398,8 +411,10 @@ export async function signOut(csrfToken: string): Promise<Result<undefined>> {
 
 function toCanvasObject(value: unknown): CanvasObject | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { id, kind, content, x, y, width, height, rotation, z, size } =
+  const { id, kind, content, x, y, width, height, rotation, z, size, aspect } =
     value as Record<string, unknown>;
+  const kept = aspect === undefined ? undefined : toAspect(aspect);
+  if (aspect !== undefined && kept === undefined) return undefined;
   if (
     typeof id === "string" &&
     typeof kind === "string" &&
@@ -426,7 +441,23 @@ function toCanvasObject(value: unknown): CanvasObject | undefined {
       z: z as number,
     };
     if (size !== undefined) object.size = size as number;
+    if (kept !== undefined) object.aspect = kept;
     return object;
+  }
+  return undefined;
+}
+
+// Only an image or video object has an aspect, of positive whole sides.
+function toAspect(value: unknown): CanvasObject["aspect"] {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { width, height } = value as Record<string, unknown>;
+  if (
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    (width as number) > 0 &&
+    (height as number) > 0
+  ) {
+    return { width: width as number, height: height as number };
   }
   return undefined;
 }
@@ -601,6 +632,38 @@ export async function setText(
         lock_session_id: lockSessionId,
         type: "set_text",
         mutation: { object_id: objectId, content, size },
+      },
+      csrfToken,
+    ),
+  );
+}
+
+// Moves, resizes, and rotates an object under its lock; the server puts it
+// on top (US-009).
+export async function setTransform(
+  csrfToken: string,
+  tenantId: string,
+  canvasId: string,
+  edit: TransformEdit,
+): Promise<MutationResult<ObjectMutation>> {
+  const {
+    operationId,
+    lockSessionId,
+    objectId,
+    x,
+    y,
+    width,
+    height,
+    rotation,
+  } = edit;
+  return toObjectMutation(
+    await mutationCall(
+      mutationsPath(tenantId, canvasId),
+      {
+        operation_id: operationId,
+        lock_session_id: lockSessionId,
+        type: "set_transform",
+        mutation: { object_id: objectId, x, y, width, height, rotation },
       },
       csrfToken,
     ),

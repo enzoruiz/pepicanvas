@@ -86,12 +86,15 @@ type Transform struct {
 
 // Object is one committed canvas object. A higher Z renders above a lower one.
 // TextSize is the font size of a text object and zero for every other kind.
+// Aspect is the aspect an image or video object keeps through every resize
+// and zero for every other kind.
 type Object struct {
 	ID        string
 	Kind      Kind
 	Content   string
 	TextSize  int
 	Transform Transform
+	Aspect    Aspect
 	Z         int64
 }
 
@@ -124,12 +127,28 @@ type SetDimensions struct {
 }
 
 // CreateObject adds an object above every existing object. TextSize is
-// required for a text object and must be zero for every other kind.
+// required for a text object and must be zero for every other kind. Aspect
+// is optional for an image or video object, whose transform must keep it,
+// and must be zero for every other kind; see ObjectAspect.
 type CreateObject struct {
 	Kind      Kind
 	Content   string
 	TextSize  int
 	Transform Transform
+	Aspect    Aspect
+}
+
+// ObjectAspect returns the aspect the created object keeps: Aspect when set,
+// otherwise the creation size for an image or video object, and zero for
+// every other kind.
+func (m CreateObject) ObjectAspect() Aspect {
+	if !m.Kind.keepsAspect() {
+		return Aspect{}
+	}
+	if m.Aspect != (Aspect{}) {
+		return m.Aspect
+	}
+	return Aspect{Width: m.Transform.Width, Height: m.Transform.Height}
 }
 
 // SetContent replaces the content of an object without changing its order.
@@ -146,7 +165,8 @@ type SetText struct {
 	Size     int
 }
 
-// SetTransform places an object and moves it above every other object.
+// SetTransform places an object and moves it above every other object. The
+// size of an image or video object must keep its Aspect.
 type SetTransform struct {
 	ObjectID  string
 	Transform Transform
@@ -248,7 +268,18 @@ func (m CreateObject) validate() error {
 	if err := validateContent(m.Content); err != nil {
 		return err
 	}
-	return m.Transform.validate()
+	if err := m.Transform.validate(); err != nil {
+		return err
+	}
+	if m.Aspect != (Aspect{}) {
+		if !m.Kind.keepsAspect() {
+			return fmt.Errorf("%w: only image and video objects have an aspect", ErrInvalid)
+		}
+		if err := m.Aspect.validate(); err != nil {
+			return err
+		}
+	}
+	return KeepsAspect(m.ObjectAspect(), m.Transform)
 }
 
 func (m SetText) validate() error {
@@ -286,9 +317,13 @@ func (m SetDimensions) fields() [][]byte {
 func (m CreateObject) fields() [][]byte {
 	fields := append([][]byte{[]byte("create_object"), []byte(m.Kind), []byte(m.Content)}, m.Transform.fields()...)
 	// Only text has a size; leaving it out otherwise keeps the fingerprints
-	// of media objects retained before text sizes existed.
+	// of media objects retained before text sizes existed. The same holds
+	// for an aspect left to the creation size.
 	if m.TextSize != 0 {
 		fields = append(fields, intField(m.TextSize))
+	}
+	if m.Aspect != (Aspect{}) {
+		fields = append(fields, []byte("aspect"), intField(m.Aspect.Width), intField(m.Aspect.Height))
 	}
 	return fields
 }

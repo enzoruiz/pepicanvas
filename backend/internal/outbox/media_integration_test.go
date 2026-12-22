@@ -207,11 +207,11 @@ type objectCase struct {
 var objectCases = []objectCase{
 	{
 		name: "GIF", kind: media.KindGIF, width: 300, height: 200,
-		want: canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: canvas.Transform{X: 810, Y: 440, Width: 300, Height: 200}},
+		want: canvas.CreateObject{Kind: canvas.KindImage, Content: "ref-1", Transform: canvas.Transform{X: 810, Y: 440, Width: 300, Height: 200}, Aspect: canvas.Aspect{Width: 300, Height: 200}},
 	},
 	{
 		name: "portrait video", kind: media.KindVideo, width: 1080, height: 1920,
-		want: canvas.CreateObject{Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}},
+		want: canvas.CreateObject{Kind: canvas.KindVideo, Content: "ref-1", Transform: canvas.Transform{X: 656, Width: 608, Height: 1080}, Aspect: canvas.Aspect{Width: 1080, Height: 1920}},
 	},
 }
 

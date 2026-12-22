@@ -511,6 +511,97 @@ describe("CanvasPanel", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // US-009 S4-S6: selecting keeps the order; a confirmed transform puts the
+  // object on top in the canvas read again.
+  it("transforms the selected object under its lock and shows it on top", async () => {
+    const text = {
+      id: "obj-text",
+      kind: "text",
+      content: "Title",
+      size: 48,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 50,
+      rotation: 0,
+      z: 1,
+    };
+    const image = {
+      id: "obj-image",
+      kind: "image",
+      content: "reference-1",
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 360,
+      rotation: 0,
+      z: 2,
+      aspect: { width: 1920, height: 1080 },
+    };
+    const canvasOf = (objects: object[], revision: number): Reply =>
+      json(200, {
+        tenant_id: tenantId,
+        canvas_id: canvasId,
+        width: 1920,
+        height: 1080,
+        revision,
+        objects,
+      });
+    const zOf = (kind: string) =>
+      surface().querySelector<HTMLElement>(`[data-kind="${kind}"]`)?.style
+        .zIndex;
+    replies.push(canvasOf([text, image], 2));
+    renderPanel();
+    await ready();
+
+    const box = surface().querySelector<HTMLElement>('[data-kind="text"]');
+    if (box === null) throw new Error("no text object");
+    fireEvent.click(box);
+    await screen.findByRole("button", { name: "Transform selected object" });
+    expect(calls).toHaveLength(1);
+    expect([zOf("text"), zOf("image")]).toEqual(["1", "2"]);
+
+    const base = `/api/tenants/${tenantId}/canvases/${canvasId}`;
+    replies.push(
+      json(201, {
+        lock_session_id: "pls-1",
+        heartbeat_interval_ms: 60_000,
+        ttl_ms: 5000,
+      }),
+      json(200, {
+        outcome: "granted",
+        object_id: "obj-text",
+        holder: { name: "alice@example.com", mine: true },
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Transform selected object" }),
+    );
+    const form = within(
+      await screen.findByRole("form", { name: "Transform object" }),
+    );
+    fireEvent.change(form.getByLabelText("X"), { target: { value: "300" } });
+    replies.push(
+      json(200, { revision: 3, object_id: "obj-text", z: 3 }),
+      json(200, { outcome: "released" }),
+      { status: 204 },
+      canvasOf([image, { ...text, x: 300, z: 3 }], 3),
+    );
+    fireEvent.click(form.getByRole("button", { name: "Save placement" }));
+
+    await waitFor(() => expect(zOf("text")).toBe("3"));
+    expect(zOf("image")).toBe("2");
+    expect(calls.map((call) => [call.method, call.path])).toEqual([
+      ["GET", "/api/canvas"],
+      ["POST", `${base}/locks/sessions`],
+      ["POST", `${base}/locks/sessions/pls-1/acquire`],
+      ["POST", `${base}/objects/mutations`],
+      ["POST", `${base}/locks/sessions/pls-1/release`],
+      ["DELETE", `${base}/locks/sessions/pls-1`],
+      ["GET", "/api/canvas"],
+    ]);
+  });
+
   // US-010 S4, S6: a selected object offers its delete, which needs no lock
   // until it is asked for, and a confirmed delete reloads the canvas
   // without the object.

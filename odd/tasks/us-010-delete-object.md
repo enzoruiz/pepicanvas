@@ -141,6 +141,8 @@ Out of scope (S1): "Papelera, recuperación, historial y eliminación programada
 - [x] T6 S4, S5, S9, S13 — editor delete action with lock, confirmation and cancel; no restore control; Vitest. Route: worker, test-first. Commit: `cf3119e`
 - [x] T7 S1-S21 — `docs/stack.md` US-010 bullet, per-S verdicts. Route: worker. Commit: this commit (docs(us-010))
 
+- [ ] T8 S1, L9 — C2 hand-merge of US-009 (feat/us-009-transform-objects, PR #92): resolve object route registration, editor panels, backup E2E seed and retroactive table so delete and transform both hold. Route: worker. Commit:
+
 ## Log
 
 - L1 (user, verbatim): "empieza con la etapa 8, ya sabes, tu eres el orquestador y encargate de delegar subagentes y luego te informen su avance, te autorizo a que puedas mergear, dale con todo"
@@ -152,3 +154,4 @@ Out of scope (S1): "Papelera, recuperación, historial y eliminación programada
 - L7 (T7, checks): `docs/stack.md` gets the US-010 bullet after US-020's, and US-011's "Borrar el objeto junto con su medio corresponde a las historias de objetos" now says US-010 does it; `scripts/check-control-contract.sh` OK. `gofmt -l` empty, `go vet ./...` 0. No change to `backend/go.mod`, `frontend/package.json` or `backend/migrations` (S3). Per-S verdicts: S4, S5, S7-S21 PASS by the T2-T6 tests; S6 PASS for every editor read, reconnection and the outbox delivery to the canvas actor; live delivery to open editors (WebSocket, US-017) and to OBS (US-021) waits for those open owners, the same as US-008 S11. S2: every control owner is closed, so nothing is deferred. Open follow-up outside this task's edit surfaces: `docs/backup-restore.md` per-consumer table needs a US-010 row.
 
 - L8 (independent verify, 2026-12-22, at 82cc376): no blockers; S1-S21 met (S6 up to committed state; live push US-017, OBS US-021). Advisories accepted: media_usage outbox row precedes delete_object row; CanvasStore.Apply does not lock membership (pre-existing US-008 pattern). Added its four regression probes in media_delete_probe_test.go (delete vs detach race releases once, same-op conflict changes nothing, cross-tenant delete changes nothing, mixed-load lock order): 4/4 pass (100 s).
+- L9 (parent, 2026-12-22): started `git merge origin/feat/us-009-transform-objects` (C2). Conflicts: backend/cmd/backup/main_test.go, backend/internal/platform/httpapi/objects.go, docs/backup-restore.md, frontend/src/editor/CanvasPanel.tsx, frontend/src/editor/CanvasPanel.test.tsx.
