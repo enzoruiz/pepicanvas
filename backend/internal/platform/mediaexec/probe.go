@@ -150,11 +150,17 @@ type probeStream struct {
 	// SampleRate and TimeBase describe an audio stream's samples.
 	SampleRate string `json:"sample_rate"`
 	TimeBase   string `json:"time_base"`
+	// Disposition marks an attached picture, the cover art of an MP3.
+	Disposition probeDisposition `json:"disposition"`
 	// SampleAspectRatio, Tags and SideData describe how the stream
 	// displays; only a video stream must display as its decoded frames.
 	SampleAspectRatio string            `json:"sample_aspect_ratio"`
 	Tags              probeStreamTags   `json:"tags"`
 	SideData          []probeStreamSide `json:"side_data_list"`
+}
+
+type probeDisposition struct {
+	AttachedPic int `json:"attached_pic"`
 }
 
 type probeStreamTags struct {
@@ -262,7 +268,8 @@ func classify(document probeDocument, inputBytes int64, formatDuration time.Dura
 	case "gif":
 		return classifyGIF(base, videos, audios, formatDuration, formatHasDuration)
 	case "mp3":
-		return classifyAudio(base, videos, audios, containerMP3, formatDuration, formatHasDuration, func(codec string) bool { return codec == "mp3" })
+		// Cover art is ignored (US-014 L8): neither inspected nor decoded.
+		return classifyAudio(base, withoutAttachedPictures(videos), audios, containerMP3, formatDuration, formatHasDuration, func(codec string) bool { return codec == "mp3" })
 	case "wav":
 		return classifyAudio(base, videos, audios, containerWAV, formatDuration, formatHasDuration, isApprovedWAVCodec)
 	case "mov,mp4,m4a,3gp,3g2,mj2":
@@ -298,6 +305,19 @@ func splitStreams(streams []probeStream) ([]probeStream, []probeStream, bool) {
 		}
 	}
 	return videos, audios, true
+}
+
+// withoutAttachedPictures drops the video streams that are attached
+// pictures, the cover art an MP3 carries in its ID3 tag; any other video
+// stream stays and makes the file another type.
+func withoutAttachedPictures(videos []probeStream) []probeStream {
+	var kept []probeStream
+	for _, stream := range videos {
+		if stream.Disposition.AttachedPic != 1 {
+			kept = append(kept, stream)
+		}
+	}
+	return kept
 }
 
 func classifyImage2(base media.Inspection, videos, audios []probeStream, hasDuration bool) (media.Inspection, normalizedFormat, ErrorCode) {
@@ -352,7 +372,7 @@ func classifyGIF(base media.Inspection, videos, audios []probeStream, formatDura
 }
 
 func classifyAudio(base media.Inspection, videos, audios []probeStream, normalizedContainer container, formatDuration time.Duration, formatHasDuration bool, codecAllowed func(string) bool) (media.Inspection, normalizedFormat, ErrorCode) {
-	if len(videos) != 0 || len(audios) != 1 || !codecAllowed(audios[0].CodecName) {
+	if len(videos) != 0 || len(audios) != 1 || !codecAllowed(audios[0].CodecName) || audios[0].Disposition.AttachedPic != 0 {
 		return media.Inspection{}, normalizedFormat{}, ErrorUnsupportedMedia
 	}
 	if audios[0].Width != 0 || audios[0].Height != 0 {

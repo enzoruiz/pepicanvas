@@ -23,6 +23,11 @@ func mp3Probe(duration string) string {
 	return fmt.Sprintf(`{"format":{"format_name":"mp3","duration":%q},"streams":[{"codec_type":"audio","codec_name":"mp3","sample_rate":"48000","time_base":"1/%d","duration":%q}]}`, duration, mp3TimeBase, duration)
 }
 
+// mp3CoverProbe is mp3Probe with a JPEG cover, an attached picture stream.
+func mp3CoverProbe(duration string) string {
+	return strings.Replace(mp3Probe(duration), `]}`, `,{"codec_type":"video","codec_name":"mjpeg","width":32,"height":32,"duration":"`+duration+`","disposition":{"attached_pic":1}}]}`, 1)
+}
+
 // wavProbe is a 16-bit PCM WAV stream at 48 kHz that declares duration.
 func wavProbe(duration string) string {
 	return fmt.Sprintf(`{"format":{"format_name":"wav","duration":%q},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"48000","time_base":"1/48000","duration":%q}]}`, duration, duration)
@@ -64,6 +69,7 @@ func TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits(t *testing.T) 
 	type accepted struct {
 		mediaType string
 		duration  time.Duration
+		streams   int
 	}
 	tests := []struct {
 		name     string
@@ -78,12 +84,14 @@ func TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits(t *testing.T) 
 		calls    int
 	}{
 		// An MP3 encoded at exactly 60.000 s declares its untrimmed frames.
-		{name: "MP3 decoding to exactly 60.000 s", metadata: mp3Probe("60.024000"), samples: mp3Frames(atLimit), input: mp3Head, want: accepted{media.AudioMPEG, 60 * time.Second}, calls: 3},
-		{name: "MP3 declared as decoded", metadata: mp3Probe("1.000000"), samples: mp3Frames(48000), input: []byte{0xFF, 0xFB, 0x90, 0x64}, want: accepted{media.AudioMPEG, time.Second}, calls: 3},
-		{name: "MP3 at the largest gapless trim", metadata: mp3Probe("1.170625"), samples: mp3Frames(48000), input: mp3Head, want: accepted{media.AudioMPEG, time.Second}, calls: 3},
-		{name: "WAV of exactly 60.000 s", metadata: wavProbe("60.000000"), samples: wavFrames(atLimit), input: wavHead, want: accepted{media.AudioWAV, 60 * time.Second}, calls: 3},
-		{name: "WAV within 1 ms of its declared duration", metadata: wavProbe("1.000999"), samples: wavFrames(48000), input: wavHead, want: accepted{media.AudioWAV, time.Second}, calls: 3},
-		{name: "WAV exactly at the byte limit", metadata: wavProbe("1.000000"), samples: wavFrames(48000), input: wavHead, limits: func(l *media.Limits) { l.MaxAudioBytes = int64(len(wavHead)) }, want: accepted{media.AudioWAV, time.Second}, calls: 3},
+		{name: "MP3 decoding to exactly 60.000 s", metadata: mp3Probe("60.024000"), samples: mp3Frames(atLimit), input: mp3Head, want: accepted{media.AudioMPEG, 60 * time.Second, 1}, calls: 3},
+		// US-014 L8: the cover art is ignored, never decoded.
+		{name: "MP3 with cover art", metadata: mp3CoverProbe("1.000000"), samples: mp3Frames(48000), input: mp3Head, want: accepted{media.AudioMPEG, time.Second, 2}, calls: 3},
+		{name: "MP3 declared as decoded", metadata: mp3Probe("1.000000"), samples: mp3Frames(48000), input: []byte{0xFF, 0xFB, 0x90, 0x64}, want: accepted{media.AudioMPEG, time.Second, 1}, calls: 3},
+		{name: "MP3 at the largest gapless trim", metadata: mp3Probe("1.170625"), samples: mp3Frames(48000), input: mp3Head, want: accepted{media.AudioMPEG, time.Second, 1}, calls: 3},
+		{name: "WAV of exactly 60.000 s", metadata: wavProbe("60.000000"), samples: wavFrames(atLimit), input: wavHead, want: accepted{media.AudioWAV, 60 * time.Second, 1}, calls: 3},
+		{name: "WAV within 1 ms of its declared duration", metadata: wavProbe("1.000999"), samples: wavFrames(48000), input: wavHead, want: accepted{media.AudioWAV, time.Second, 1}, calls: 3},
+		{name: "WAV exactly at the byte limit", metadata: wavProbe("1.000000"), samples: wavFrames(48000), input: wavHead, limits: func(l *media.Limits) { l.MaxAudioBytes = int64(len(wavHead)) }, want: accepted{media.AudioWAV, time.Second, 1}, calls: 3},
 
 		{name: "MP3 bytes without an audio signature", metadata: mp3Probe("1.000000"), input: []byte("x"), reject: media.RejectionUnsupportedKind, calls: 1},
 		{name: "WAV probe over MP3 bytes", metadata: wavProbe("1.000000"), input: mp3Head, reject: media.RejectionUnsupportedKind, calls: 1},
@@ -124,6 +132,8 @@ func TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits(t *testing.T) 
 					stage := stageDecode
 					output := ""
 					switch {
+					case command.Path == config.FFmpegPath && (!contains(command.Args, "0:a:0") || contains(command.Args, "0:v?")):
+						t.Fatalf("audio decode maps %v, want only the audio stream", command.Args)
 					case command.Path == config.FFprobePath && contains(command.Args, "-show_frames"):
 						if !contains(command.Args, "a:0") {
 							t.Fatalf("audio frame probe selects %v, want the audio stream", command.Args)
@@ -150,7 +160,7 @@ func TestInspectAudioEstablishesTheDecodedDurationWithinTheLimits(t *testing.T) 
 					t.Fatalf("inspection = %#v, want zero value after a rejection", inspection)
 				}
 			} else {
-				want := media.Inspection{Kind: media.KindAudio, MediaType: tt.want.mediaType, InputBytes: int64(len(tt.input)), StreamCount: 1, Duration: tt.want.duration}
+				want := media.Inspection{Kind: media.KindAudio, MediaType: tt.want.mediaType, InputBytes: int64(len(tt.input)), StreamCount: max(tt.want.streams, 1), Duration: tt.want.duration}
 				if err != nil || !reflect.DeepEqual(inspection, want) {
 					t.Fatalf("Inspect() = %#v, %v (%s), want %#v, nil", inspection, err, adapterErrorCode(err), want)
 				}

@@ -165,7 +165,11 @@ func (adapter *Adapter) Inspect(parent context.Context, source io.Reader) (inspe
 			return media.Inspection{}, rejectContent(err, "")
 		}
 	}
-	_, diagnosed, err := adapter.run(ctx, execution, budget, decodeCommand(adapter.config, dir, input))
+	decode := decodeCommand(adapter.config, dir, input)
+	if inspection.Kind == media.KindAudio {
+		decode = audioDecodeCommand(adapter.config, dir, input)
+	}
+	_, diagnosed, err := adapter.run(ctx, execution, budget, decode)
 	if err != nil {
 		return media.Inspection{}, rejectContent(err, media.RejectionDecodeFailed)
 	}

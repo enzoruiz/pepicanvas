@@ -14,8 +14,9 @@ func metadataCommand(config Config, dir, input string) Command {
 		"-protocol_whitelist", "file",
 		// The sample aspect ratio, rotate tag and display matrix tell
 		// whether a video displays as its decoded frames; the sample rate
-		// and time base give an audio stream's samples their duration.
-		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,sample_rate,time_base:stream_tags=rotate:stream_side_data=side_data_type,rotation",
+		// and time base give an audio stream's samples their duration, and
+		// the attached_pic disposition marks an MP3's cover art.
+		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,sample_rate,time_base:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=side_data_type,rotation",
 		"-of", "json", input,
 	)
 }
@@ -50,6 +51,18 @@ func decodeCommand(config Config, dir, input string) Command {
 		"-protocol_whitelist", "file", "-err_detect", "explode",
 		"-i", input,
 		"-map", "0:v?", "-map", "0:a?", "-sn", "-dn",
+		"-f", "null", "-",
+	)
+}
+
+// audioDecodeCommand decodes only the audio stream, so an MP3's cover art
+// is never decoded (US-014 L8).
+func audioDecodeCommand(config Config, dir, input string) Command {
+	return command(config.FFmpegPath, dir,
+		"-hide_banner", "-v", "error", "-xerror", "-nostdin",
+		"-protocol_whitelist", "file", "-err_detect", "explode",
+		"-i", input,
+		"-map", "0:a:0", "-sn", "-dn",
 		"-f", "null", "-",
 	)
 }

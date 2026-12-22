@@ -30,6 +30,11 @@ func TestNormalizeProbeAcceptsApprovedMatrix(t *testing.T) {
 		{name: "PNG", format: "image2", streams: video("png", 800, 600, ""), kind: media.KindImage, container: containerPNG, videoCodec: "png"},
 		{name: "WebP", format: "webp_pipe", streams: video("webp", 800, 600, ""), kind: media.KindImage, container: containerWebP, videoCodec: "webp"},
 		{name: "MP3", format: "mp3", streams: audio("mp3", "2.5"), kind: media.KindAudio, container: containerMP3, audioCodec: "mp3", duration: 2500 * time.Millisecond},
+		// US-014 L8: an attached picture (cover art) is ignored; the duration
+		// is the audio stream's.
+		{name: "MP3 with a JPEG cover", format: "mp3", streams: audio("mp3", "2.5") + "," + attachedPicture("mjpeg", "2.5"), kind: media.KindAudio, container: containerMP3, audioCodec: "mp3", duration: 2500 * time.Millisecond},
+		{name: "MP3 with a PNG cover before the audio", format: "mp3", streams: attachedPicture("png", "") + "," + audio("mp3", "2.5"), kind: media.KindAudio, container: containerMP3, audioCodec: "mp3", duration: 2500 * time.Millisecond},
+		{name: "MP3 with two covers", format: "mp3", streams: audio("mp3", "2.5") + "," + attachedPicture("mjpeg", "") + "," + attachedPicture("png", ""), kind: media.KindAudio, container: containerMP3, audioCodec: "mp3", duration: 2500 * time.Millisecond},
 		{name: "WAV PCM unsigned 8-bit", format: "wav", streams: audio("pcm_u8", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_u8", duration: 2500 * time.Millisecond},
 		{name: "WAV PCM signed 16-bit little-endian", format: "wav", streams: audio("pcm_s16le", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_s16le", duration: 2500 * time.Millisecond},
 		{name: "WAV PCM signed 24-bit little-endian", format: "wav", streams: audio("pcm_s24le", "2.5"), kind: media.KindAudio, container: containerWAV, audioCodec: "pcm_s24le", duration: 2500 * time.Millisecond},
@@ -195,6 +200,13 @@ func TestNormalizeProbeRejectsDisallowedAndContradictoryStreams(t *testing.T) {
 		{name: "multiple video streams", format: "mov,mp4,m4a,3gp,3g2,mj2", streams: video("h264", 1, 1, "1") + "," + video("h264", 1, 1, "1")},
 		{name: "multiple audio streams", format: "mp3", streams: audio("mp3", "1") + "," + audio("mp3", "1")},
 		{name: "mixed audio and video in audio container", format: "mp3", streams: audio("mp3", "1") + "," + video("mjpeg", 1, 1, "")},
+		{name: "MP3 with a video stream that is not an attached picture", format: "mp3", streams: audio("mp3", "1") + "," + `{"codec_type":"video","codec_name":"mjpeg","width":1,"height":1,"disposition":{"attached_pic":0}}`},
+		{name: "MP3 with a cover and a video stream", format: "mp3", streams: audio("mp3", "1") + "," + attachedPicture("mjpeg", "") + "," + video("mjpeg", 1, 1, "")},
+		{name: "MP3 with a cover and two audio streams", format: "mp3", streams: audio("mp3", "1") + "," + audio("mp3", "1") + "," + attachedPicture("mjpeg", "")},
+		{name: "MP3 with only a cover", format: "mp3", streams: attachedPicture("mjpeg", "1")},
+		{name: "attached picture as an audio stream", format: "mp3", streams: `{"codec_type":"audio","codec_name":"mp3","sample_rate":"48000","time_base":"1/48000","duration":"1","disposition":{"attached_pic":1}}`},
+		// WAV is not widened: a cover still makes it another type.
+		{name: "WAV with a cover", format: "wav", streams: audio("pcm_s16le", "1") + "," + attachedPicture("mjpeg", "")},
 		{name: "missing streams", format: "mp3", streams: ""},
 		{name: "missing codec type", format: "mp3", streams: `{"codec_name":"mp3","duration":"1"}`},
 		{name: "missing codec name", format: "mp3", streams: `{"codec_type":"audio","duration":"1"}`},
@@ -412,6 +424,16 @@ func audio(codec, duration string) string {
 		field = fmt.Sprintf(`,"duration":%q`, duration)
 	}
 	return fmt.Sprintf(`{"codec_type":"audio","codec_name":%q,"sample_rate":"48000","time_base":"1/48000"%s}`, codec, field)
+}
+
+// attachedPicture is a video stream that ffprobe marks as an attached
+// picture, the cover art of an MP3.
+func attachedPicture(codec, duration string) string {
+	field := ""
+	if duration != "" {
+		field = fmt.Sprintf(`,"duration":%q`, duration)
+	}
+	return fmt.Sprintf(`{"codec_type":"video","codec_name":%q,"width":32,"height":32%s,"disposition":{"attached_pic":1}}`, codec, field)
 }
 
 func audioRawDuration(codec, duration string) string {

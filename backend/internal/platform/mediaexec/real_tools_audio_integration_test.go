@@ -38,6 +38,7 @@ func TestRealToolsAudioLimits(t *testing.T) {
 	type accepted struct {
 		mediaType string
 		duration  time.Duration
+		streams   int
 	}
 	tests := []struct {
 		name   string
@@ -45,11 +46,11 @@ func TestRealToolsAudioLimits(t *testing.T) {
 		want   accepted
 		reject media.RejectionCode
 	}{
-		{name: "MP3 of 60.000 s and exactly 15000000 bytes", sample: id3Padded(mp3AtLimit, 15_000_000), want: accepted{media.AudioMPEG, 60 * time.Second}},
-		{name: "WAV of 60.000 s and exactly 15000000 bytes", sample: junkPadded(wavAtLimit, 15_000_000), want: accepted{media.AudioWAV, 60 * time.Second}},
-		{name: "MP3 without a gapless header", sample: audioSample(samples, "plain.mp3", "1", "-c:a", "libmp3lame", "-b:a", "64k", "-write_xing", "0", "-f", "mp3"), want: accepted{media.AudioMPEG, 1032 * time.Millisecond}},
-		{name: "MP3 at 44.1 kHz", sample: audioSampleAt(samples, "cd.mp3", 44100, "2", "-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3"), want: accepted{media.AudioMPEG, 2 * time.Second}},
-		{name: "WAV 24-bit", sample: audioSample(samples, "deep.wav", "1", "-c:a", "pcm_s24le", "-f", "wav"), want: accepted{media.AudioWAV, time.Second}},
+		{name: "MP3 of 60.000 s and exactly 15000000 bytes", sample: id3Padded(mp3AtLimit, 15_000_000), want: accepted{media.AudioMPEG, 60 * time.Second, 1}},
+		{name: "WAV of 60.000 s and exactly 15000000 bytes", sample: junkPadded(wavAtLimit, 15_000_000), want: accepted{media.AudioWAV, 60 * time.Second, 1}},
+		{name: "MP3 without a gapless header", sample: audioSample(samples, "plain.mp3", "1", "-c:a", "libmp3lame", "-b:a", "64k", "-write_xing", "0", "-f", "mp3"), want: accepted{media.AudioMPEG, 1032 * time.Millisecond, 1}},
+		{name: "MP3 at 44.1 kHz", sample: audioSampleAt(samples, "cd.mp3", 44100, "2", "-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3"), want: accepted{media.AudioMPEG, 2 * time.Second, 1}},
+		{name: "WAV 24-bit", sample: audioSample(samples, "deep.wav", "1", "-c:a", "pcm_s24le", "-f", "wav"), want: accepted{media.AudioWAV, time.Second, 1}},
 		{name: "MP3 of 15000001 bytes", sample: id3Padded(mp3AtLimit, 15_000_001), reject: media.RejectionInputTooLarge},
 		{name: "WAV of 15000002 bytes", sample: junkPadded(wavAtLimit, 15_000_002), reject: media.RejectionInputTooLarge},
 		{name: "MP3 of 60.001 s", sample: audioSample(samples, "long.mp3", "60.001", "-c:a", "libmp3lame", "-b:a", "32k", "-f", "mp3"), reject: media.RejectionDurationExceeded},
@@ -61,7 +62,9 @@ func TestRealToolsAudioLimits(t *testing.T) {
 		{name: "MPEG Layer II", sample: audioSample(samples, "tone.mp2", "1", "-c:a", "mp2", "-f", "mp2"), reject: media.RejectionUnsupportedKind},
 		{name: "WAV with ADPCM", sample: audioSample(samples, "adpcm.wav", "1", "-c:a", "adpcm_ms", "-f", "wav"), reject: media.RejectionUnsupportedKind},
 		{name: "WAV with MP3", sample: audioSample(samples, "mp3.wav", "1", "-c:a", "libmp3lame", "-f", "wav"), reject: media.RejectionUnsupportedKind},
-		{name: "MP3 with cover art", sample: coverArtMP3(samples), reject: media.RejectionUnsupportedKind},
+		// US-014 L8: cover art is ignored; the duration is the audio's.
+		{name: "MP3 with a JPEG cover", sample: coverArtMP3(samples, "mjpeg"), want: accepted{media.AudioMPEG, time.Second, 2}},
+		{name: "MP3 with a PNG cover", sample: coverArtMP3(samples, "png"), want: accepted{media.AudioMPEG, time.Second, 2}},
 		{name: "MP3 after leading junk", sample: leadingJunk(mp3AtLimit), reject: media.RejectionUnsupportedKind},
 		// The gapless header still declares every frame, so only the decoded
 		// samples reveal the missing ones.
@@ -85,7 +88,7 @@ func TestRealToolsAudioLimits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Inspect() error = %v (%s), want nil", err, adapterErrorCode(err))
 			}
-			want := media.Inspection{Kind: media.KindAudio, MediaType: tt.want.mediaType, InputBytes: int64(len(contents)), StreamCount: 1, Duration: tt.want.duration}
+			want := media.Inspection{Kind: media.KindAudio, MediaType: tt.want.mediaType, InputBytes: int64(len(contents)), StreamCount: max(tt.want.streams, 1), Duration: tt.want.duration}
 			if inspection.Kind != want.Kind || inspection.MediaType != want.MediaType || inspection.InputBytes != want.InputBytes ||
 				inspection.StreamCount != want.StreamCount || inspection.Duration != want.Duration || inspection.Dimensions != (media.Dimensions{}) {
 				t.Fatalf("inspection = %#v, want %#v", inspection, want)
@@ -150,17 +153,17 @@ func audioSampleAt(dir, name string, rate int, duration string, outputArgs ...st
 	}
 }
 
-// coverArtMP3 is an MP3 with an attached picture, which ffprobe lists as a
-// video stream.
-func coverArtMP3(dir string) func(*testing.T) []byte {
+// coverArtMP3 is an MP3 with a cover picture encoded with codec, which
+// ffprobe lists as a video stream with the attached_pic disposition.
+func coverArtMP3(dir, codec string) func(*testing.T) []byte {
 	return func(t *testing.T) []byte {
 		t.Helper()
 		cover := filepath.Join(dir, "cover.png")
 		runFFmpeg(t, dir, "cover.png", "-hide_banner", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", cover)
-		output := filepath.Join(dir, "cover.mp3")
+		output := filepath.Join(dir, "cover-"+codec+".mp3")
 		runFFmpeg(t, dir, "cover.mp3", "-hide_banner", "-v", "error", "-nostdin", "-y",
 			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-i", cover,
-			"-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-c:v", "png", "-disposition:v", "attached_pic", "-f", "mp3", output)
+			"-map", "0", "-map", "1", "-c:a", "libmp3lame", "-c:v", codec, "-disposition:v", "attached_pic", "-f", "mp3", output)
 		contents, err := os.ReadFile(output)
 		if err != nil {
 			t.Fatal(err)
