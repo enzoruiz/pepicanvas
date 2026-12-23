@@ -62,6 +62,8 @@ En la etapa 7, US-012 (#25), TE-016 (#44) y TE-017 (#45) no agregan dependencias
 
 En la etapa 8, ningún issue agrega dependencias. US-009 (#22) y US-010 (#23) extienden la ruta de mutaciones de objetos de US-008 con la biblioteca estándar, y US-014 (#26) reutiliza `ffprobe` y la canalización de media de US-011 y US-012.
 
+En la etapa 9, US-017 (#27) no agrega dependencias: implementa WebSocket (RFC 6455) con la biblioteca estándar de Go y el `WebSocket` nativo del navegador.
+
 ## Reglas
 
 1. Dentro de una etapa, solo un issue agrega dependencias a `backend/go.mod` o a `frontend/package.json`. Ese issue figura en «Dependencias por etapa» antes de empezar la etapa, y cambiarlo actualiza esa tabla en el mismo cambio.
